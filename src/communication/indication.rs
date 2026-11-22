@@ -88,7 +88,6 @@ pub async fn indicator_loop(
     let mut current_flash_is_orange = false;
     let mut currently_rendered_color: Option<LedColor> = None;
     loop {
-        ticker.next().await;
         let state_change = state_receiver.try_changed();
         match state_change {
             Some(new_state) => { // state changed
@@ -124,6 +123,8 @@ pub async fn indicator_loop(
             }
         }
         drive_buzzer(&mut buzzer, pattern, Instant::now() - entered_at).await;
+
+        ticker.next().await;
     }
 }
 

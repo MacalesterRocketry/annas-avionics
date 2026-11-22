@@ -5,7 +5,7 @@ use bmp390::{Bmp390, ConfigurationBuilder};
 use bmp390::interfaces::{I2cInterface, Polling};
 use bmp390::registers::*;
 use defmt::{error, info, Debug2Format};
-use crate::sensors::{health, AltitudeReading, PressureReading, Sensor, SensorError, SensorResult, TemperatureReading, TimedSample};
+use crate::sensors::{health, AltitudeReading, PressureReading, Sensor, SensorError, TemperatureReading, TimedSample};
 use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
@@ -84,15 +84,12 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
         loop {
             let data = self.read_on_interrupt_or(MAX_DRDY_GAP).await;
             match data {
-                SensorResult::Ok(sample) => {
+                Ok(sample) => {
                     BMP_LATEST.sender().send(sample);
+                    // TODO: Handle stale data; we don't actually know whether or not it's correct
+                    //  maybe just check if it's different from the previous value somehow?
                 }
-                SensorResult::Stale(mut sample) => {
-                    sample.stale = true;
-                    BMP_LATEST.sender().send(sample);
-                    // TODO: Handle stale data; we don't actually know for sure that it's not new
-                }
-                SensorResult::Err(e) => {
+                Err(e) => {
                     report_runtime_error(SensorError::Bmp(e));
                     health::mark_faulted(SensorFault::BMP);
                 }

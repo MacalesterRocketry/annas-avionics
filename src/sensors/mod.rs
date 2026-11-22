@@ -127,29 +127,6 @@ pub fn init_all<M: RawMutex, BUS: I2c>(interrupt_config: InterruptConfig, mutex:
     }
 }
 
-pub enum SensorResult<T, E> {
-    Ok(T),
-    Stale(T),
-    Err(E),
-}
-impl<T, E> SensorResult<T, E> {
-    pub fn to_stale(self) -> Self {
-        match self {
-            SensorResult::Ok(value) => SensorResult::Stale(value),
-            SensorResult::Stale(value) => SensorResult::Stale(value),
-            SensorResult::Err(error) => SensorResult::Err(error),
-        }
-    }
-}
-impl<T, E> Into<SensorResult<T, E>> for Result<T, E> {
-    fn into(self) -> SensorResult<T, E> {
-        match self {
-            Ok(value) => SensorResult::Ok(value),
-            Err(error) => SensorResult::Err(error),
-        }
-    }
-}
-
 pub trait Sensor {
     type Bus: I2c;
     type Reading;
@@ -163,15 +140,17 @@ pub trait Sensor {
         self.wait_for_interrupt().await?;
         self.read()
     }
-    async fn read_on_interrupt_or(&mut self, deadline: Duration) -> SensorResult<TimedSample<Self::Reading>, Self::Error> where Self: Sized {
+    async fn read_on_interrupt_or(&mut self, deadline: Duration) -> Result<TimedSample<Self::Reading>, Self::Error> where Self: Sized {
         match select(
             self.wait_for_interrupt(),
             Timer::after(deadline),
         ).await {
-            Either::First(_) => self.read().into(),
+            Either::First(_) => self.read(),
             Either::Second(_) => {
-                let result: SensorResult<TimedSample<Self::Reading>, Self::Error> = self.read().into();
-                result.to_stale()
+                self.read().map(|mut sample| {
+                    sample.stale = true;
+                    sample
+                })
             }
         }
     }

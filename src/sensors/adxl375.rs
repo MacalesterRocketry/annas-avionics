@@ -4,7 +4,7 @@
 
 use crate::config::{ADXL_BIAS, G};
 use crate::sensors::health::SensorFault;
-use crate::sensors::{AccelerometerReading, Sensor, SensorError, SensorResult, TimedSample, health, transform_sensor_axes};
+use crate::sensors::{AccelerometerReading, Sensor, SensorError, TimedSample, health, transform_sensor_axes};
 use crate::utils::errors::report_runtime_error;
 use crate::utils::math::Vec3;
 use adxl3xx::{Adxl375 as Adxl3xxDriver, AdxlBusI2c};
@@ -77,15 +77,12 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
         loop {
             let data = self.read_on_interrupt_or(MAX_DRDY_GAP).await;
             match data {
-                SensorResult::Ok(sample) => {
+                Ok(sample) => {
                     ADXL_LATEST.sender().send(sample);
+                    // TODO: Handle stale data; we don't actually know whether or not it's correct
+                    //  maybe just check if it's different from the previous value somehow?
                 }
-                SensorResult::Stale(mut sample) => {
-                    sample.stale = true;
-                    ADXL_LATEST.sender().send(sample);
-                    // TODO: Handle stale data; we don't actually know for sure that it's not new
-                }
-                SensorResult::Err(e) => {
+                Err(e) => {
                     report_runtime_error(SensorError::Adxl(e));
                     health::mark_faulted(SensorFault::ADXL);
                 }

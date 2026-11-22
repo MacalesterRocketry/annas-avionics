@@ -1,7 +1,7 @@
 //! LSM6DSOX is the low-G accelerometer (up to 16 g) and gyroscope.
 
 use crate::config::{G, LAUNCH_ACCEL_THRESHOLD_G, LSM_ACCEL_BIAS, LSM_GYRO_BIAS};
-use crate::sensors::{transform_sensor_axes, AccelerometerReading, GyroscopeReading, Sensor, SensorError, TemperatureReading, TimedSample, health, SensorResult};
+use crate::sensors::{transform_sensor_axes, AccelerometerReading, GyroscopeReading, Sensor, SensorError, TemperatureReading, TimedSample, health};
 use crate::utils::math::{AngularVec3, Vec3};
 use accelerometer::Accelerometer;
 use defmt::*;
@@ -168,23 +168,17 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
         loop {
             let data = self.read_on_interrupt_or(MAX_DRDY_GAP).await;
             let test = match data {
-                SensorResult::Ok(sample) => {
+                Ok(sample) => {
                     // TODO: Use a ring buffer instead
                     // LSM sends launch detection because it has fewer fluctuations than ADXL
                     if sample.value.accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
                         LAUNCH_DETECTED.signal(true)
                     }
                     LSM_LATEST.sender().send(sample);
+                    // TODO: Handle stale data; we don't actually know whether or not it's correct
+                    //  maybe just check if it's different from the previous value somehow?
                 }
-                SensorResult::Stale(mut sample) => {
-                    sample.stale = true;
-                    // TODO: Handle stale data; we don't actually know for sure that it's not new
-                    if sample.value.accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
-                        LAUNCH_DETECTED.signal(true)
-                    }
-                    LSM_LATEST.sender().send(sample);
-                }
-                SensorResult::Err(e) => {
+                Err(e) => {
                     report_runtime_error(SensorError::Lsm(e));
                     health::mark_faulted(SensorFault::LSM);
                 }
