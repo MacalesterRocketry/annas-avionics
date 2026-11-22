@@ -1,14 +1,21 @@
 //! BMP390 pressure, temperature, and altitude sensor
 
+use core::future::pending;
 use bmp390::{Bmp390, ConfigurationBuilder};
 use bmp390::interfaces::{I2cInterface, Polling};
 use bmp390::registers::*;
-use defmt::info;
-use crate::sensors::{AltitudeReading, PressureReading, Sensor, TemperatureReading, TimedSample};
+use defmt::{error, info, Debug2Format};
+use crate::sensors::{health, AltitudeReading, PressureReading, Sensor, SensorError, SensorResult, TemperatureReading, TimedSample};
 use embassy_rp::gpio::Input;
-use embassy_time::{Delay, Instant};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::watch::Watch;
+use embassy_time::{Delay, Duration, Instant};
 use embedded_hal::i2c::I2c;
 use serde::{Deserialize, Serialize};
+use crate::sensors::health::SensorFault;
+use crate::utils::errors::report_runtime_error;
+
+pub static BMP_LATEST: Watch<CriticalSectionRawMutex, TimedSample<BmpReading>, 2> = Watch::new();
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
 pub struct BmpReading {
@@ -42,7 +49,7 @@ pub enum Error {
 }
 
 pub struct Bmp<I2C: I2c> {
-    driver: bmp390::Bmp390<Polling<I2cInterface<I2C>, Delay>>,
+    driver: Bmp390<Polling<I2cInterface<I2C>, Delay>>,
 }
 
 impl<I2C: I2c> Sensor for Bmp<I2C> {
@@ -51,7 +58,8 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
     type Error = Error;
 
     async fn wait_for_interrupt(&mut self) -> Result<(), Self::Error> where Self: Sized {
-        todo!()
+        pending().await
+        // TODO: actually set up the interrupt
     }
 
     fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> {
@@ -65,11 +73,31 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
                 altitude: measurement.altitude.get::<uom::si::length::meter>(),
             },
             sampled_at: Instant::now(),
+            stale: false,
         })
     }
 
     async fn sensor_loop(&mut self) -> ! {
-        todo!()
+        const MAX_DRDY_GAP: Duration = Duration::from_millis(20);
+
+        // TODO: Add a validity flag so the control loop disarms itself
+        loop {
+            let data = self.read_on_interrupt_or(MAX_DRDY_GAP).await;
+            match data {
+                SensorResult::Ok(sample) => {
+                    BMP_LATEST.sender().send(sample);
+                }
+                SensorResult::Stale(mut sample) => {
+                    sample.stale = true;
+                    BMP_LATEST.sender().send(sample);
+                    // TODO: Handle stale data; we don't actually know for sure that it's not new
+                }
+                SensorResult::Err(e) => {
+                    report_runtime_error(SensorError::Bmp(e));
+                    health::mark_faulted(SensorFault::BMP);
+                }
+            }
+        }
     }
 }
 
@@ -81,15 +109,11 @@ impl<I2C: I2c> Bmp<I2C> {
         let interface = Polling {
             interface: I2cInterface {
                 bus: i2c,
-                address: bmp390::interfaces::Sdo::Down, // TODO: figure out what this is actually set to
+                address: bmp390::interfaces::Sdo::Up,
             },
             delay: Delay,
         };
         let mut driver = Bmp390::new(interface);
-        let chip_id = driver.device().chip_id().read().map_err(|_| Error::Init)?;
-        info!("Chip ID: {:#04X}", chip_id.value());
-        let rev_id = driver.device().rev_id().read().map_err(|_| Error::Init)?;
-        info!("Rev ID: {:#04X}", rev_id.value());
 
         // read event and interrupt status registers to clear any pending interrupts
         driver.device().event().read().map_err(|_| Error::Init)?;
@@ -104,8 +128,8 @@ impl<I2C: I2c> Bmp<I2C> {
                 temperature: Oversampling::X4,
             })
             .power_control(PowerControl {
-                pressure_enabled: true,
-                temperature_enabled: true,
+                pressure_enabled: false,//true,
+                temperature_enabled: false,//true,
                 mode: PowerMode::Normal,
             });
 

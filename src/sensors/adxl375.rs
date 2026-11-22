@@ -66,6 +66,7 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
                 accel: transformed - ADXL_BIAS,
             },
             sampled_at: Instant::now(),
+            stale: false,
         })
     }
 
@@ -79,7 +80,9 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
                 SensorResult::Ok(sample) => {
                     ADXL_LATEST.sender().send(sample);
                 }
-                SensorResult::Stale(sample) => {
+                SensorResult::Stale(mut sample) => {
+                    sample.stale = true;
+                    ADXL_LATEST.sender().send(sample);
                     // TODO: Handle stale data; we don't actually know for sure that it's not new
                 }
                 SensorResult::Err(e) => {

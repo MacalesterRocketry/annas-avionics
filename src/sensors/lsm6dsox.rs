@@ -148,14 +148,16 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
         // The sensor is mounted in a different orientation than we want, so we need to transform the axes.
         let transformed_accel = transform_sensor_axes(raw_accel * G);
         let temperature = self.driver.temperature().read_err()?;
-        let gyro: AngularVec3 = self.driver.angular_rate().read_err()?.into();
+        // TODO: for some reason, there's no data ready when we try to read the gyro
+        // let gyro: AngularVec3 = self.driver.angular_rate().read_err()?.into();
         Ok(TimedSample {
             value: LsmReading {
                 accel: transformed_accel - LSM_ACCEL_BIAS,
-                gyro: gyro - LSM_GYRO_BIAS,
+                gyro: AngularVec3::default(),//gyro - LSM_GYRO_BIAS,
                 temperature: temperature.as_celsius() as f32,
             },
             sampled_at: Instant::now(),
+            stale: false,
         })
     }
 
@@ -174,8 +176,13 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
                     }
                     LSM_LATEST.sender().send(sample);
                 }
-                SensorResult::Stale(sample) => {
+                SensorResult::Stale(mut sample) => {
+                    sample.stale = true;
                     // TODO: Handle stale data; we don't actually know for sure that it's not new
+                    if sample.value.accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
+                        LAUNCH_DETECTED.signal(true)
+                    }
+                    LSM_LATEST.sender().send(sample);
                 }
                 SensorResult::Err(e) => {
                     report_runtime_error(SensorError::Lsm(e));

@@ -32,6 +32,7 @@ use crate::I2C_BUS_CELL;
 pub struct TimedSample<T> {
     pub value: T,
     pub sampled_at: Instant,
+    pub stale: bool,
 }
 
 /// Owns every sensor driver instance sharing the I²C bus, plus the debouncer
