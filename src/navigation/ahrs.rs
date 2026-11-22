@@ -11,11 +11,12 @@ use crate::sensors::adxl375::{ADXL_LATEST, AdxlReading};
 use crate::sensors::lsm6dsox::{LSM_LATEST, LsmReading};
 use crate::sensors::{AccelerometerReading, Sensor, TimedSample};
 use crate::utils::duration_to_seconds;
-use crate::utils::errors::{Subsystem, SubsystemError, report_init_error};
+use crate::utils::errors::{mark_init_complete, report_init_error, Subsystem, SubsystemError};
 use crate::utils::math::{AngularVec3, Grad4, Quat, Vec3, axis_angle_rad_to_quat};
 use crate::utils::{deserialize_instant, serialize_instant};
 use core::cmp::PartialEq;
 use core::f64::consts::PI;
+use defmt::info;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant};
@@ -374,6 +375,9 @@ pub async fn ahrs_loop() -> ! {
         report_init_error(AhrsError::NoFlightStateReceiver);
         panic!(); // TODO: this is just a placeholder to get it to compile, never do this. We need to figure out a better way to handle errors here.
     };
+
+    info!("AHRS subsystem initialized");
+    mark_init_complete(Subsystem::AHRS);
 
     // TODO: Add a validity flag so the control loop disarms itself
     loop {

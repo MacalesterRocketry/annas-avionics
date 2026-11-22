@@ -91,7 +91,7 @@ impl RollPid {
 
         // TODO: figure out logging to SD and defmt. This fires every control
         //  tick, so it wants to be off by default in flight.
-        defmt::info!("roll pid: err={}, accel={}", roll_error, ang_accel_desired);
+        // defmt::info!("roll pid: err={}, accel={}", roll_error, ang_accel_desired);
         ang_accel_desired
     }
 }

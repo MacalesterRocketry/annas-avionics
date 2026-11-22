@@ -18,6 +18,7 @@ use communication::indication::indicator_loop;
 use defmt::*;
 use defmt_rtt as _;
 use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};
+use embassy_futures::select::{select3, Either3};
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::{DMA_CH0, I2C0, PIO0, UART0};
 use embassy_rp::{bind_interrupts, dma, pio};
@@ -28,7 +29,11 @@ use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::watch::Watch;
 use static_cell::StaticCell;
 use crate::navigation::ahrs::ahrs_loop;
-use crate::sensors::sensor_loops;
+use crate::sensors::adxl375::{AdxlReading, ADXL_LATEST};
+use crate::sensors::bmp390::{BmpReading, BMP_LATEST};
+use crate::sensors::lsm6dsox::{LsmReading, LSM_LATEST};
+use crate::sensors::{sensor_loops, TimedSample};
+use crate::utils::errors::{mark_init_complete, Subsystem};
 
 mod config;
 mod navigation;
@@ -66,13 +71,9 @@ async fn main(_spawner: Spawner) -> ! {
     let p = embassy_rp::init(Default::default());
     let hw = take_hardware!(p);
 
-    // spawn core 0 (the main core with everything fast)
-    spawn_core(
-        EXECUTOR0.init(Executor::new()),
-        core0_main(hw.i2c, hw.interrupts, hw.servos),
-    );
-
     // spawn core 1 (the secondary core with the slow stuff)
+    // This needs to run first because core 0 is the one starting it, and if we start the main
+    // task on core 0 first, it will be busy and won't ever start core 1.
     spawn_core1(
         p.CORE1,
         // Needs to be unsafe because we're manually defining a chunk of memory to be the stack
@@ -83,6 +84,12 @@ async fn main(_spawner: Spawner) -> ! {
                 core1_main(hw.sd, hw.gps, hw.indicators, hw.peripherals),
             )
         },
+    );
+
+    // spawn core 0 (the main core with everything fast)
+    spawn_core(
+        EXECUTOR0.init(Executor::new()),
+        core0_main(hw.i2c, hw.interrupts, hw.servos),
     );
 }
 
@@ -140,6 +147,8 @@ async fn supervisor_loop(peripheral_config: PeripheralConfig) -> ! {
     info!("initializing GPIO");
     let mut eject_button = Input::new(peripheral_config.eject_button, embassy_rp::gpio::Pull::Up);
     info!("GPIO initialized");
+
+    mark_init_complete(Subsystem::SUPERVISOR);
 
     // TODO: make a loop here
     //  Should handle eject button, battery monitoring, SD card full, etc.

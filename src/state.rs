@@ -8,7 +8,7 @@ use crate::config::HAS_DROGUE_CHUTE;
 use crate::config::board::PeripheralConfig;
 use crate::navigation::ahrs::{AhrsMode, AhrsState, AHRS_STATE};
 use crate::navigation::gps::{GPS_STATE, GpsState};
-use crate::utils::errors::{Subsystem, SubsystemError, is_init_settled, mark_init_complete, report_init_error};
+use crate::utils::errors::{is_init_settled, mark_init_complete, report_init_error, Subsystem, SubsystemError, INIT_FAILURES, INIT_DONE};
 use crate::utils::math::{Deg, Quat, roll_deg_to_quat};
 use crate::FLIGHT_STATE;
 use defmt::{error, info};
@@ -150,6 +150,7 @@ impl<'a> SystemState<'a> {
                 set_control_setpoint(ControlSetpoint::Neutral);
                 match sub {
                 GroundSubState::Startup => {
+                    info!("subsystems remaining: {:?}", Subsystem::all() - (INIT_DONE.get() | INIT_FAILURES.get()));
                     if is_init_settled() { // TODO: AHRS should probably signal if it's ready too
                         self.transition_to(FlightState::PreLaunch(GroundSubState::ReadyToLaunch(ReadyToLaunchSubState::WaitingForGPS)));
                     }
@@ -282,12 +283,12 @@ pub fn roll_program(time_since_ignition: Duration) -> Deg {
 pub async fn state_machine_loop() {
     info!("initializing system state");
     let mut system = SystemState::new();
-    mark_init_complete(Subsystem::BASE_SYSTEM);
+    mark_init_complete(Subsystem::STATE);
     info!("system state initialized");
 
     let mut ticker = Ticker::every(Duration::from_hz(100));
     loop {
-        ticker.next().await;
         system.handle_state().await;
+        ticker.next().await;
     }
 }

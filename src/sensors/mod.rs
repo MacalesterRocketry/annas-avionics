@@ -106,8 +106,11 @@ pub fn init_all<M: RawMutex, BUS: I2c>(interrupt_config: InterruptConfig, mutex:
     let lsm_int2 = Input::new(interrupt_config.lsm_int2, Pull::Down);
     let bmp_int = Input::new(interrupt_config.bmp_int, Pull::Down);
 
+    info!("initializing ADXL375");
     let adxl = init_adxl(adxl_int1, adxl_int2, mutex);
+    info!("initializing LSM6DSOX");
     let lsm = init_lsm(lsm_int1, lsm_int2, mutex);
+    info!("initializing BMP390");
     let bmp = init_bmp(bmp_int, mutex);
 
     if health::faults().is_empty() {

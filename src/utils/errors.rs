@@ -3,14 +3,15 @@ use defmt::{Format, bitflags, error, info};
 
 bitflags! {
     pub struct Subsystem: u8 {
-        const BASE_SYSTEM = 1 << 0; // core 0
-        const SENSORS     = 1 << 1;
-        const CONTROL     = 1 << 2;
-        const AHRS        = 1 << 3;
+        const STATE   = 1 << 0; // core 0
+        const SENSORS = 1 << 1;
+        const CONTROL = 1 << 2;
+        const AHRS    = 1 << 3;
 
-        const INDICATORS  = 1 << 5; // core 1
-        const SD_CARD     = 1 << 6;
-        const GPS         = 1 << 7;
+        const SUPERVISOR = 1 << 4;
+        const INDICATORS = 1 << 5; // core 1
+        const SD_CARD    = 1 << 6;
+        const GPS        = 1 << 7;
     }
 }
 impl_flags!(Subsystem);
