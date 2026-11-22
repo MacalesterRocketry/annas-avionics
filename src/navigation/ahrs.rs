@@ -343,6 +343,8 @@ pub fn rotate_earth_to_body(q: Quat, v_e: Vec3) -> Vec3 {
 #[derive(Debug, defmt::Format)]
 pub enum AhrsError { // TODO: implement
     NoFlightStateReceiver,
+    NoLSMReceiver,
+    NoADXLReceiver,
 }
 
 impl SubsystemError for AhrsError {
@@ -364,16 +366,21 @@ fn merge_accel(lsm: Option<TimedSample<LsmReading>>, adxl: Option<TimedSample<Ad
     }
 }
 
-pub async fn ahrs_loop() -> ! {
+pub async fn ahrs_loop() {
     let mut ahrs = AhrsState::default();
     AHRS_STATE.sender().send(ahrs);
 
-    let mut lsm_recv = LSM_LATEST.receiver().unwrap(); // TODO: fix these unwraps
-    let mut adxl_recv = ADXL_LATEST.receiver().unwrap();
-
-    let Some(mut flight_state_rx) = FLIGHT_STATE.receiver() else {
+    let Some(mut lsm_rx) = LSM_LATEST.receiver() else {
+        report_init_error(AhrsError::NoLSMReceiver);
+        return;
+    };
+    let Some(mut adxl_rx) = ADXL_LATEST.receiver() else {
+        report_init_error(AhrsError::NoADXLReceiver);
+        return;
+    };
+    let Some(mut state_rx) = FLIGHT_STATE.receiver() else {
         report_init_error(AhrsError::NoFlightStateReceiver);
-        panic!(); // TODO: this is just a placeholder to get it to compile, never do this. We need to figure out a better way to handle errors here.
+        return;
     };
 
     info!("AHRS subsystem initialized");
@@ -381,12 +388,12 @@ pub async fn ahrs_loop() -> ! {
 
     // TODO: Add a validity flag so the control loop disarms itself
     loop {
-        let lsm_sample = lsm_recv.changed().await;
-        let flight_state = flight_state_rx.try_get().unwrap_or_default();
+        let lsm_sample = lsm_rx.changed().await;
+        let flight_state = state_rx.try_get().unwrap_or_default();
         ahrs.set_mode(flight_state.ahrs_mode());
 
         let gyro = lsm_sample.value.gyro;
-        let accel = merge_accel(Some(lsm_sample), adxl_recv.try_get());
+        let accel = merge_accel(Some(lsm_sample), adxl_rx.try_get());
         let mag = None;
 
         // Read/drain FIFO, publish AHRS, mark healthy.
