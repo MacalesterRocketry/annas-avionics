@@ -71,7 +71,7 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
     }
 
     async fn sensor_loop(&mut self) -> ! {
-        const MAX_DRDY_GAP: Duration = Duration::from_millis(20);
+        const MAX_DRDY_GAP: Duration = Duration::from_millis(5);
 
         // TODO: Add a validity flag so the control loop disarms itself
         loop {

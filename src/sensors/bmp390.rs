@@ -78,7 +78,7 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
     }
 
     async fn sensor_loop(&mut self) -> ! {
-        const MAX_DRDY_GAP: Duration = Duration::from_millis(20);
+        const MAX_DRDY_GAP: Duration = Duration::from_millis(10);
 
         // TODO: Add a validity flag so the control loop disarms itself
         loop {
@@ -118,15 +118,14 @@ impl<I2C: I2c> Bmp<I2C> {
 
         // configure
         let builder = ConfigurationBuilder::new()
-            .iir_filter(FilterCoefficient::Coefficient3)
             .output_data_rate(OutputDataRate::Hz100)
             .oversampling(OversamplingConfig {
-                pressure: Oversampling::X8,
-                temperature: Oversampling::X4,
+                pressure: Oversampling::X2,
+                temperature: Oversampling::X1,
             })
             .power_control(PowerControl {
-                pressure_enabled: false,//true,
-                temperature_enabled: false,//true,
+                pressure_enabled: true,
+                temperature_enabled: true,
                 mode: PowerMode::Normal,
             });
 
@@ -137,10 +136,6 @@ impl<I2C: I2c> Bmp<I2C> {
         if err_reg.conf_err() {
             return Err(Error::Init);
         }
-
-        let result = driver.execute(Command::SoftReset).map_err(|_| Error::Init)?;
-
-        info!("Soft reset: {:?}", result);
 
         let measurement = driver.measure().map_err(|_| Error::Init)?; // TODO: Can this error be handled better?
         // sets the altitude so we're going from AGL, not MSL

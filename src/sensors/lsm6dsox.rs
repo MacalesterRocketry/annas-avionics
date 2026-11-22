@@ -12,9 +12,12 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Delay, Duration, Instant};
 use embedded_hal::i2c::I2c;
 use lsm6dsox::*;
+use lsm6dsox::accelerometer::vector::F32x3;
+use measurements::AngularVelocity;
 use serde::{Deserialize, Serialize};
 use crate::sensors::health::SensorFault;
 use crate::utils::errors::report_runtime_error;
+use byteorder::{ByteOrder, LittleEndian};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
 pub struct LsmReading {
@@ -22,8 +25,6 @@ pub struct LsmReading {
     pub accel: Vec3,
     /// Body-frame angular rate (rad/s), bias-subtracted.
     pub gyro: AngularVec3,
-    /// Die temperature (°C).
-    pub temperature: f32,
 }
 
 pub static LSM_LATEST: Watch<CriticalSectionRawMutex, TimedSample<LsmReading>, 2> = Watch::new();
@@ -36,11 +37,6 @@ impl AccelerometerReading for LsmReading {
 impl GyroscopeReading for LsmReading {
     fn gyro(&self) -> AngularVec3 {
         self.gyro
-    }
-}
-impl TemperatureReading for LsmReading {
-    fn temperature(&self) -> f32 {
-        self.temperature
     }
 }
 
@@ -144,25 +140,62 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
     }
 
     fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> {
+        // // First read the status register to determine if data is available,
+        // // if so, read the six bytes of data and convert it.
+        // let data_rdy = unsafe { self.driver.register_access().read_reg(PrimaryRegister::STATUS_REG)? };
+        // let accel_rdy = (data_rdy & 0b0000_0001) != 0;
+        // let gyro_rdy = (data_rdy & 0b0000_0010) != 0;
+        //
+        // let mut data_raw: [u8; 12] = [0; 12];
+        // unsafe { self.driver.register_access().read_regs(PrimaryRegister::OUTX_L_G, &mut data_raw)? };
+        //
+        // let mut data: [f32; 3] = [0.0; 3];
+        // let factor = 0.070;
+        // for i in 0..3 {
+        //     data[i] = LittleEndian::read_i16(&data_raw[i * 2..i * 2 + 2]) as f32 * factor;
+        // }
+        //
+        // let g = AngularRate {
+        //     x: AngularVelocity::from_hertz((data[0] / 360.0).into()),
+        //     y: AngularVelocity::from_hertz((data[1] / 360.0).into()),
+        //     z: AngularVelocity::from_hertz((data[2] / 360.0).into()),
+        // };
+        //
+        //
+        // let mut data: [f32; 3] = [0.0; 3];
+        // let factor = 0.0006714;
+        // // Now convert the raw i16 values to f32 engineering units
+        // for i in 3..6 {
+        //     data[i] = LittleEndian::read_i16(&data_raw[i * 2..i * 2 + 2]) as f32 * factor
+        // }
+        //
+        // let a = F32x3::new(data[0], data[1], data[2]);
+
+
+
+
+
+
+
+
+
+
         let raw_accel: Vec3 = self.driver.accel_norm().read_err()?.into();
         // The sensor is mounted in a different orientation than we want, so we need to transform the axes.
         let transformed_accel = transform_sensor_axes(raw_accel * G);
-        let temperature = self.driver.temperature().read_err()?;
-        // TODO: for some reason, there's no data ready when we try to read the gyro
-        // let gyro: AngularVec3 = self.driver.angular_rate().read_err()?.into();
+        let gyro: AngularVec3 = self.driver.angular_rate().read_err()?.into();
         Ok(TimedSample {
             value: LsmReading {
                 accel: transformed_accel - LSM_ACCEL_BIAS,
-                gyro: AngularVec3::default(),//gyro - LSM_GYRO_BIAS,
-                temperature: temperature.as_celsius() as f32,
+                gyro: gyro - LSM_GYRO_BIAS,
             },
             sampled_at: Instant::now(),
-            stale: false,
+            stale: false,// !accel_rdy || !gyro_rdy,
         })
     }
 
     async fn sensor_loop(&mut self) -> ! {
-        const MAX_DRDY_GAP: Duration = Duration::from_millis(20);
+        const MAX_DRDY_GAP: Duration = Duration::from_millis(3);
 
         // TODO: Add a validity flag so the control loop disarms itself
         loop {
@@ -189,15 +222,16 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
 
 impl<I2C: I2c> Lsm<I2C> {
     pub fn init(i2c: I2C, int_pin1: Input<'static>, int_pin2: Input<'static>) -> Result<Self, Error> {
-        // TODO: Figure out what address I actually need to use
         let mut driver = Lsm6dsox::new(i2c, SlaveAddress::Low, Delay);
 
         // TODO: set up DATA_READY interrupt
         driver.setup().init_err()?;
         driver.set_accel_sample_rate(DataRate::Freq416Hz).init_err()?; // TODO: tune based on loop speed
+        driver.set_gyro_sample_rate(DataRate::Freq416Hz).init_err()?;
         driver.set_accel_scale(AccelerometerScale::Accel16g).init_err()?;
+        driver.set_gyro_scale(GyroscopeScale::Dps2000).init_err()?;
         driver.enable_interrupts(true).init_err()?;
-        // TODO: enable low-pass filter
+        // TODO: enable low-pass filter (unless it's being fed into the EKF)
         driver.map_interrupt(InterruptSource::EmbeddedFunctions, InterruptLine::INT1, true).init_err()?;
         if let Ok(reading) = driver.accel_norm() {
             info!("Acceleration: {:?}", Debug2Format(&reading));

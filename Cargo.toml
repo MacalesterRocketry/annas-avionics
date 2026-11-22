@@ -92,6 +92,7 @@ bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-t
 adxl3xx   = "0.2" # high-G accelerometer (ADXL375)
 
 measurements = { version = "0.11", default-features = false, features = ["serde"] }
+byteorder = { version = "1.5.0", default-features = false }
 #sensor-fusion = "0.1" # TODO: consider using
 # TODO: use vqm for math
 
