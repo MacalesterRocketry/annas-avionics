@@ -41,7 +41,7 @@ pub const LSM_ACCEL_BIAS: Vec3 = Vec3 {
 
 // Gyro zero-rate offsets (rad/s).
 pub const LSM_GYRO_BIAS: AngularVec3 = AngularVec3 {
-    pitch: -0.01,
+    pitch: 0.0,
     yaw: 0.0,
     roll: 0.0
 };
@@ -178,7 +178,7 @@ pub mod board {
             lsm_int2: PIN_10,
             lis3_int1: PIN_11, // TODO: figure out once we know what magnetometer we're using
             lis3_int2: PIN_12,
-            bmp_int: PIN_13,
+            bmp_int: PIN_22,
         },
         indicators: IndicatorsConfig {
             buzzer: PIN_43, // Note: Any changes to this should also be changed in the panic handler, TODO: maybe make a constant

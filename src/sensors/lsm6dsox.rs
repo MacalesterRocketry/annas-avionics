@@ -1,10 +1,10 @@
 //! LSM6DSOX is the low-G accelerometer (up to 16 g) and gyroscope.
 
 use crate::config::{G, LAUNCH_ACCEL_THRESHOLD_G, LSM_ACCEL_BIAS, LSM_GYRO_BIAS};
-use crate::sensors::{transform_sensor_axes, AccelerometerReading, GyroscopeReading, Sensor, SensorError, TemperatureReading, TimedSample, health};
+use crate::sensors::health::SensorFault;
+use crate::sensors::{AccelerometerReading, GyroscopeReading, Sensor, SensorError, TimedSample, health, transform_sensor_axes};
+use crate::utils::errors::report_runtime_error;
 use crate::utils::math::{AngularVec3, Vec3};
-use accelerometer::Accelerometer;
-use defmt::*;
 use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -12,12 +12,7 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Delay, Duration, Instant};
 use embedded_hal::i2c::I2c;
 use lsm6dsox::*;
-use lsm6dsox::accelerometer::vector::F32x3;
-use measurements::AngularVelocity;
 use serde::{Deserialize, Serialize};
-use crate::sensors::health::SensorFault;
-use crate::utils::errors::report_runtime_error;
-use byteorder::{ByteOrder, LittleEndian};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
 pub struct LsmReading {
@@ -61,19 +56,8 @@ pub enum LsmError {
     InvalidInput,
     /// Operation or configuration not supported
     NotSupported,
-
-    // Accelerometer-specific errors from the `accelerometer` crate
-    /// Error in the underlying communications bus (e.g. I2C, SPI)
-    AccelBus,
-    /// Device invalid or other hardware error
-    AccelDevice,
-    /// Device is in an invalid mode to complete the requested operation
-    AccelMode,
-    /// Invalid parameter
-    AccelParam,
 }
 type DriverError<I2C: I2c> = lsm6dsox::Error<I2C::Error>;
-type AccelError<I2C> = accelerometer::Error<DriverError<I2C>>;
 
 impl<E: embedded_hal::i2c::Error> From<&lsm6dsox::Error<E>> for LsmError {
     fn from(error: &lsm6dsox::Error<E>) -> Self {
@@ -92,28 +76,12 @@ impl<E: embedded_hal::i2c::Error> From<lsm6dsox::Error<E>> for LsmError {
     fn from(err: lsm6dsox::Error<E>) -> Self { (&err).into() }
 }
 
-impl<E: embedded_hal::i2c::Error> From<accelerometer::Error<lsm6dsox::Error<E>>> for LsmError {
-    fn from(error: accelerometer::Error<lsm6dsox::Error<E>>) -> Self {
-        if let Some(cause) = error.cause() {
-            return cause.into();
-        }
-
-        // Fallback to the generic error kind
-        match error.kind() {
-            accelerometer::ErrorKind::Bus => LsmError::AccelBus,
-            accelerometer::ErrorKind::Device => LsmError::AccelDevice,
-            accelerometer::ErrorKind::Mode => LsmError::AccelMode,
-            accelerometer::ErrorKind::Param => LsmError::AccelParam,
-        }
-    }
-}
-
 trait LsmResultExt<T> {
     fn init_err(self) -> Result<T, Error>;
     fn read_err(self) -> Result<T, Error>;
 }
 
-// Blanket implementation for any Result that has an error convertable to LsmError
+/// Blanket implementation for any Result that has an error convertable to LsmError
 impl<T, E: Into<LsmError>> LsmResultExt<T> for Result<T, E> {
     fn init_err(self) -> Result<T, Error> {
         self.map_err(|e| Error::Init(e.into()))
@@ -123,11 +91,48 @@ impl<T, E: Into<LsmError>> LsmResultExt<T> for Result<T, E> {
     }
 }
 
+const ACCEL_SCALE: AccelerometerScale = AccelerometerScale::Accel16g;
+const GYRO_SCALE: GyroscopeScale = GyroscopeScale::Dps2000;
+
+/// Accelerometer sensitivity (g/LSB) from the datasheet. Not using the crate's
+/// `AccelerometerScale::to_factor`, which gives 0.0006714 for 16 g instead of 0.000488.
+const fn accel_g_per_lsb(scale: AccelerometerScale) -> f64 {
+    match scale {
+        AccelerometerScale::Accel2g => 0.000061,
+        AccelerometerScale::Accel4g => 0.000122,
+        AccelerometerScale::Accel8g => 0.000244,
+        AccelerometerScale::Accel16g => 0.000488,
+    }
+}
+
+/// Configure LSM to use DRDY interrupt for INT1 in pulsed mode, which means it sends a 75μs pulse
+/// when new data is ready instead of being latched high. The library doesn't support this, so this
+/// function does it manually.
+fn route_pulsed_accel_drdy_to_int1<I2C: I2c>(driver: &mut Lsm6dsox<I2C, Delay>) -> Result<(), DriverError<I2C>> {
+    // SAFETY: `register_access` is unsafe because raw writes can desync the driver's config
+    // (ODR and full-scale). Neither register written here is tracked in it.
+    let registers = unsafe { driver.register_access() };
+
+    // makes the DRDY interrupt send 75μs pulse when new data is ready instead of being latched high
+    const DATAREADY_PULSED: u8 = 1 << 7;
+    registers.update_reg(PrimaryRegister::COUNTER_BDR_REG1, DATAREADY_PULSED, DATAREADY_PULSED)?;
+
+    // Send accelerometer DRDY to INT1. Since the gyro is going at the same rate,
+    // we can use this as a proxy for the gyroscope as well.
+    const INT1_DRDY_XL: u8 = 1 << 0;
+    registers.update_reg(PrimaryRegister::INT1_CTRL, INT1_DRDY_XL, INT1_DRDY_XL)
+}
+
 pub struct Lsm<I2C: I2c> {
     driver: Lsm6dsox<I2C, Delay>,
     int1: Input<'static>,
     int2: Input<'static>,
 }
+
+/// `STATUS_REG.XLDA`: a new accelerometer sample is available
+const XLDA_MASK: u8 = 1 << 0;
+/// `STATUS_REG.GDA`: a new gyroscope sample is available
+const GDA_MASK: u8 = 1 << 1;
 
 impl<I2C: I2c> Sensor for Lsm<I2C> {
     type Bus = I2C;
@@ -135,62 +140,45 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
     type Error = Error;
 
     async fn wait_for_interrupt(&mut self) -> Result<(), Self::Error> {
-        self.int1.wait_for_high().await;
+        // INT1 is in pulsed DRDY mode, so wait for the edge, not the level.
+        self.int1.wait_for_rising_edge().await;
         Ok(())
     }
 
     fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> {
-        // // First read the status register to determine if data is available,
-        // // if so, read the six bytes of data and convert it.
-        // let data_rdy = unsafe { self.driver.register_access().read_reg(PrimaryRegister::STATUS_REG)? };
-        // let accel_rdy = (data_rdy & 0b0000_0001) != 0;
-        // let gyro_rdy = (data_rdy & 0b0000_0010) != 0;
-        //
-        // let mut data_raw: [u8; 12] = [0; 12];
-        // unsafe { self.driver.register_access().read_regs(PrimaryRegister::OUTX_L_G, &mut data_raw)? };
-        //
-        // let mut data: [f32; 3] = [0.0; 3];
-        // let factor = 0.070;
-        // for i in 0..3 {
-        //     data[i] = LittleEndian::read_i16(&data_raw[i * 2..i * 2 + 2]) as f32 * factor;
-        // }
-        //
-        // let g = AngularRate {
-        //     x: AngularVelocity::from_hertz((data[0] / 360.0).into()),
-        //     y: AngularVelocity::from_hertz((data[1] / 360.0).into()),
-        //     z: AngularVelocity::from_hertz((data[2] / 360.0).into()),
-        // };
-        //
-        //
-        // let mut data: [f32; 3] = [0.0; 3];
-        // let factor = 0.0006714;
-        // // Now convert the raw i16 values to f32 engineering units
-        // for i in 3..6 {
-        //     data[i] = LittleEndian::read_i16(&data_raw[i * 2..i * 2 + 2]) as f32 * factor
-        // }
-        //
-        // let a = F32x3::new(data[0], data[1], data[2]);
+        // SAFETY: only reads here, which can't desync the driver's cached config
+        let registers = unsafe { self.driver.register_access() };
 
+        // make sure both the accelerometer and gyroscope have new data, since they should be
+        // running at the same rate
+        // TODO: consider skipping this if this is called from an interrupt, since we then know it's new
+        let status = registers.read_reg(PrimaryRegister::STATUS_REG).read_err()?;
+        if (status & XLDA_MASK) == 0 || (status & GDA_MASK) == 0 {
+            return Err(Error::Read(LsmError::NoDataReady));
+        }
 
+        // The sensor stores the gyroscope x, y, z, then the accelerometer x, y, z, all in
+        // little-endian i16s, so we can read them all at once for speed.
+        let mut raw = [0u8; 12];
+        registers.read_regs(PrimaryRegister::OUTX_L_G, &mut raw).read_err()?;
+        let data = |i: usize| f64::from(i16::from_le_bytes([raw[2 * i], raw[2 * i + 1]]));
 
+        let rad_per_lsb = f64::from(GYRO_SCALE.to_factor()).to_radians();
+        let g_per_lsb = accel_g_per_lsb(ACCEL_SCALE) * G;
+        let raw_gyro = AngularVec3 { pitch: data(0), yaw: data(1), roll: data(2) } * rad_per_lsb;
+        let raw_accel = Vec3 { x: data(3), y: data(4), z: data(5) } * g_per_lsb;
+        // The sensor is mounted in a different orientation than we want, so we need
+        // to transform the axes.
+        let gyro: AngularVec3 = transform_sensor_axes(raw_gyro.into()).into();
+        let accel = transform_sensor_axes(raw_accel);
 
-
-
-
-
-
-
-        let raw_accel: Vec3 = self.driver.accel_norm().read_err()?.into();
-        // The sensor is mounted in a different orientation than we want, so we need to transform the axes.
-        let transformed_accel = transform_sensor_axes(raw_accel * G);
-        let gyro: AngularVec3 = self.driver.angular_rate().read_err()?.into();
         Ok(TimedSample {
             value: LsmReading {
-                accel: transformed_accel - LSM_ACCEL_BIAS,
+                accel: accel - LSM_ACCEL_BIAS,
                 gyro: gyro - LSM_GYRO_BIAS,
             },
             sampled_at: Instant::now(),
-            stale: false,// !accel_rdy || !gyro_rdy,
+            stale: false,
         })
     }
 
@@ -224,18 +212,13 @@ impl<I2C: I2c> Lsm<I2C> {
     pub fn init(i2c: I2C, int_pin1: Input<'static>, int_pin2: Input<'static>) -> Result<Self, Error> {
         let mut driver = Lsm6dsox::new(i2c, SlaveAddress::Low, Delay);
 
-        // TODO: set up DATA_READY interrupt
         driver.setup().init_err()?;
         driver.set_accel_sample_rate(DataRate::Freq416Hz).init_err()?; // TODO: tune based on loop speed
         driver.set_gyro_sample_rate(DataRate::Freq416Hz).init_err()?;
-        driver.set_accel_scale(AccelerometerScale::Accel16g).init_err()?;
-        driver.set_gyro_scale(GyroscopeScale::Dps2000).init_err()?;
-        driver.enable_interrupts(true).init_err()?;
+        driver.set_accel_scale(ACCEL_SCALE).init_err()?;
+        driver.set_gyro_scale(GYRO_SCALE).init_err()?;
         // TODO: enable low-pass filter (unless it's being fed into the EKF)
-        driver.map_interrupt(InterruptSource::EmbeddedFunctions, InterruptLine::INT1, true).init_err()?;
-        if let Ok(reading) = driver.accel_norm() {
-            info!("Acceleration: {:?}", Debug2Format(&reading));
-        }
+        route_pulsed_accel_drdy_to_int1(&mut driver).init_err()?;
         Ok(Self {
             driver,
             int1: int_pin1,

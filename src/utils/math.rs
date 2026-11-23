@@ -6,7 +6,6 @@ use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 // libm provides no_std math intrinsics. On host (cargo test) we still use libm
 // for bit-identical behavior with the firmware build.
 use libm::{asin, atan2, cos, sin, sqrt};
-use lsm6dsox::accelerometer::vector::F32x3;
 use serde::{Deserialize, Serialize};
 
 pub type Rad = f64;
@@ -110,7 +109,7 @@ impl From<Vec3> for [f64; 3] {
 impl From<[f32; 3]> for Vec3 {
     #[inline]
     fn from(a: [f32; 3]) -> Self {
-        Self { x: a[0] as f64, y: a[1] as f64, z: a[2] as f64 }
+        Self { x: f64::from(a[0]), y: f64::from(a[1]), z: f64::from(a[2]) }
     }
 }
 impl From<Vec3> for [f32; 3] {
@@ -136,7 +135,7 @@ impl From<Vec3> for (f64, f64, f64) {
 impl From<(f32, f32, f32)> for Vec3 {
     #[inline]
     fn from(a: (f32, f32, f32)) -> Self {
-        Self { x: a.0 as f64, y: a.1 as f64, z: a.2 as f64 }
+        Self { x: f64::from(a.0), y: f64::from(a.1), z: f64::from(a.2) }
     }
 }
 impl From<Vec3> for (f32, f32, f32) {
@@ -149,25 +148,13 @@ impl From<Vec3> for (f32, f32, f32) {
 impl From<(i16, i16, i16)> for Vec3 {
     #[inline]
     fn from(a: (i16, i16, i16)) -> Self {
-        Self { x: a.0 as f64, y: a.1 as f64, z: a.2 as f64 }
+        Self { x: f64::from(a.0), y: f64::from(a.1), z: f64::from(a.2) }
     }
 }
 impl From<Vec3> for (i16, i16, i16) {
     #[inline]
     fn from(v: Vec3) -> Self {
         (v.x as i16, v.y as i16, v.z as i16)
-    }
-}
-impl From<F32x3> for Vec3 {
-    #[inline]
-    fn from(v: F32x3) -> Self {
-        Self { x: v.x as f64, y: v.y as f64, z: v.z as f64 }
-    }
-}
-impl From<Vec3> for F32x3 {
-    #[inline]
-    fn from(v: Vec3) -> Self {
-        F32x3 { x: v.x as f32, y: v.y as f32, z: v.z as f32 }
     }
 }
 
@@ -294,23 +281,6 @@ impl Into<Vec3> for AngularVec3 {
     }
 }
 
-impl From<lsm6dsox::AngularRate> for AngularVec3 {
-    #[inline]
-    fn from(v: lsm6dsox::AngularRate) -> Self {
-        Self { pitch: v.x.as_radians_per_second(), yaw: v.y.as_radians_per_second(), roll: v.z.as_radians_per_second() }
-    }
-}
-
-impl Into<lsm6dsox::AngularRate> for AngularVec3 {
-    #[inline]
-    fn into(self) -> lsm6dsox::AngularRate {
-        lsm6dsox::AngularRate {
-            x: measurements::AngularVelocity::from_radians_per_second(self.pitch),
-            y: measurements::AngularVelocity::from_radians_per_second(self.yaw),
-            z: measurements::AngularVelocity::from_radians_per_second(self.roll),
-        }
-    }
-}
 
 // Scalar ops
 impl Mul<f64> for AngularVec3 {

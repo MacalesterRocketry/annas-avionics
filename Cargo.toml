@@ -82,19 +82,14 @@ crc = "3.4.0"
 # Lock-free fixed-size queue for sensor→SD packet handoff between cores.
 heapless = { version = "0.9", features = ["defmt"] }
 
-# ─── Sensor driver crates (all TODO — picked but not yet integrated) ─────────
-# These compile cleanly as deps but are not yet wired in. See PORTING_PLAN.md
-# for the per-sensor strategy and the “write a thin driver if no crate fits” notes.
+# Sensors
 # TODO: Consider adding a KX134 for an accelerometer with 64G range and better precision than the ADXL375. Maybe have all three?
 lsm6dsox  = "2.1" # gyro + low-G accel
 mmc5983_rs = "0.0.1" # magnetometer
 bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-time", "sync"]} # barometer
 adxl3xx   = "0.2" # high-G accelerometer (ADXL375)
 
-measurements = { version = "0.11", default-features = false, features = ["serde"] }
-byteorder = { version = "1.5.0", default-features = false }
 #sensor-fusion = "0.1" # TODO: consider using
-# TODO: use vqm for math
 
 [features]
 default = ["hw-v3"]

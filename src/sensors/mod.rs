@@ -32,7 +32,7 @@ use crate::I2C_BUS_CELL;
 pub struct TimedSample<T> {
     pub value: T,
     pub sampled_at: Instant,
-    pub stale: bool,
+    pub stale: bool, // TODO: try to make all sensors return an error if they have no new data, so this can be changed to mark if it's from the interrupt
 }
 
 /// Owns every sensor driver instance sharing the I²C bus, plus the debouncer
