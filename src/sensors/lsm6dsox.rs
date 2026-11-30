@@ -187,15 +187,23 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
 
         // TODO: Add a validity flag so the control loop disarms itself
         loop {
-            let data = self.read_on_interrupt_or(MAX_DRDY_GAP).await;
-            let test = match data {
+            match self.read_on_interrupt_or(MAX_DRDY_GAP).await {
                 Ok(sample) => {
                     // TODO: Use a ring buffer instead
                     // LSM sends launch detection because it has fewer fluctuations than ADXL
                     if sample.value.accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
-                        LAUNCH_DETECTED.signal(true)
+                        LAUNCH_DETECTED.signal(true);
+                        defmt::info!("LAUNCH DETECTED");
                     }
                     LSM_LATEST.sender().send(sample);
+
+                    if cfg!(feature = "log-lsm-accel") {
+                        defmt::info!("lsm: accel={}", sample.value.accel);
+                    }
+                    if cfg!(feature = "log-lsm-gyro") {
+                        defmt::info!("lsm: gyro={}", sample.value.gyro);
+                    }
+
                     // TODO: Handle stale data; we don't actually know whether or not it's correct
                     //  maybe just check if it's different from the previous value somehow?
                 }
@@ -203,7 +211,7 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
                     report_runtime_error(SensorError::Lsm(e));
                     health::mark_faulted(SensorFault::LSM);
                 }
-            };
+            }
         }
     }
 }

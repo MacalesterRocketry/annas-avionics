@@ -24,7 +24,7 @@ pub fn serialize_instant<S: Serializer>(instant: &Instant, serializer: S) -> Res
 
 pub fn deserialize_instant_opt<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Instant>, D::Error> {
     let micros: Option<u64> = Option::deserialize(deserializer)?;
-    Ok(micros.map(|us| Instant::from_micros(us)))
+    Ok(micros.map(Instant::from_micros))
 }
 
 pub fn deserialize_instant<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Instant, D::Error> {

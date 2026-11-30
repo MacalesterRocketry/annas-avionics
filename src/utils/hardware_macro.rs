@@ -56,8 +56,8 @@
         #[derive(Debug, Clone, Copy)]
         pub struct Trims {
             $(
-                pub $a_field: crate::utils::math::Deg,
-                pub $b_field: crate::utils::math::Deg,
+                pub $a_field: $crate::utils::math::Deg,
+                pub $b_field: $crate::utils::math::Deg,
             )*
         }
 
@@ -82,8 +82,8 @@
         #[derive(Debug, Clone, Copy)]
         pub struct FinMix {
             $(
-                pub $a_field: crate::utils::math::AngularVec3,
-                pub $b_field: crate::utils::math::AngularVec3,
+                pub $a_field: $crate::utils::math::AngularVec3,
+                pub $b_field: $crate::utils::math::AngularVec3,
             )*
         }
 
@@ -91,7 +91,7 @@
             /// Same order as [`iter_mut`](Servos::iter_mut), because both come
             /// from one macro expansion — that is what makes zipping the two
             /// safe without either side naming a fin.
-            pub fn iter(&self) -> impl Iterator<Item = &crate::utils::math::AngularVec3> {
+            pub fn iter(&self) -> impl Iterator<Item = &$crate::utils::math::AngularVec3> {
                 [ $( &self.$a_field, &self.$b_field, )* ].into_iter()
             }
         }
@@ -102,8 +102,8 @@
         //    both compare registers at once).
         pub struct $servo_outputs {
             $(
-                pub $a_field: crate::control::servo::ServoOutput,
-                pub $b_field: crate::control::servo::ServoOutput,
+                pub $a_field: $crate::control::servo::ServoOutput,
+                pub $b_field: $crate::control::servo::ServoOutput,
             )*
         }
 
@@ -134,10 +134,10 @@
                 )*
                 $servo_outputs {
                     $(
-                        $a_field: crate::control::servo::ServoOutput::new(
+                        $a_field: $crate::control::servo::ServoOutput::new(
                             $a_field, trims.$a_field, inverts.$a_field,
                         ),
-                        $b_field: crate::control::servo::ServoOutput::new(
+                        $b_field: $crate::control::servo::ServoOutput::new(
                             $b_field, trims.$b_field, inverts.$b_field,
                         ),
                     )*
@@ -151,7 +151,7 @@
 
             /// Every servo, in declaration order. For sweeps and for commands that
             /// apply to all servos at once; individual servos are just named fields.
-            pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut crate::control::servo::ServoOutput> {
+            pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut $crate::control::servo::ServoOutput> {
                 [ $( &mut self.$a_field, &mut self.$b_field, )* ].into_iter()
             }
 
@@ -175,13 +175,13 @@
         #[macro_export]
         macro_rules! take_hardware {
             ($p:expr) => {
-                crate::config::board::$main_struct {
+                $crate::config::board::$main_struct {
                     $(
-                        $group_field: crate::config::board::$group_struct {
+                        $group_field: $crate::config::board::$group_struct {
                             $( $sub_field: $p.$sub_pin ),*
                         },
                     )*
-                    $servo_field: crate::config::board::$servo_struct {
+                    $servo_field: $crate::config::board::$servo_struct {
                         $(
                             $slice_field: $p.$slice,
                             $a_field: $p.$a_pin,

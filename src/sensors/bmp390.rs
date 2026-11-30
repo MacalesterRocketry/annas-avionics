@@ -1,19 +1,18 @@
 //! BMP390 pressure, temperature, and altitude sensor
 
-use core::future::pending;
-use bmp390::{Bmp390, ConfigurationBuilder};
+use crate::sensors::health::SensorFault;
+use crate::sensors::{AltitudeReading, PressureReading, Sensor, SensorError, TemperatureReading, TimedSample, health};
+use crate::utils::errors::report_runtime_error;
 use bmp390::interfaces::{I2cInterface, Polling};
 use bmp390::registers::*;
-use defmt::{error, info, Debug2Format};
-use crate::sensors::{health, AltitudeReading, PressureReading, Sensor, SensorError, TemperatureReading, TimedSample};
+use bmp390::{Bmp390, ConfigurationBuilder};
+use core::future::pending;
 use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Delay, Duration, Instant};
 use embedded_hal::i2c::I2c;
 use serde::{Deserialize, Serialize};
-use crate::sensors::health::SensorFault;
-use crate::utils::errors::report_runtime_error;
 
 pub static BMP_LATEST: Watch<CriticalSectionRawMutex, TimedSample<BmpReading>, 2> = Watch::new();
 
@@ -86,6 +85,17 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
             match data {
                 Ok(sample) => {
                     BMP_LATEST.sender().send(sample);
+
+                    if cfg!(feature = "log-bmp-pressure") {
+                        defmt::info!("bmp: pressure={}", sample.value.pressure);
+                    }
+                    if cfg!(feature = "log-bmp-temperature") {
+                        defmt::info!("bmp: temperature={}", sample.value.temperature);
+                    }
+                    if cfg!(feature = "log-bmp-altitude") {
+                        defmt::info!("bmp: altitude={}", sample.value.altitude);
+                    }
+
                     // TODO: Handle stale data; we don't actually know whether or not it's correct
                     //  maybe just check if it's different from the previous value somehow?
                 }

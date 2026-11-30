@@ -5,14 +5,12 @@
 
 use crate::communication::indication::{BeepCycle, LedColor, StateIndicator};
 use crate::config::HAS_DROGUE_CHUTE;
-use crate::config::board::PeripheralConfig;
 use crate::navigation::ahrs::{AhrsMode, AhrsState, AHRS_STATE};
 use crate::navigation::gps::{GPS_STATE, GpsState};
-use crate::utils::errors::{is_init_settled, mark_init_complete, report_init_error, Subsystem, SubsystemError, INIT_FAILURES, INIT_DONE};
+use crate::utils::errors::{is_init_settled, mark_init_complete, Subsystem, INIT_FAILURES, INIT_DONE};
 use crate::utils::math::{Deg, Quat, roll_deg_to_quat};
 use crate::FLIGHT_STATE;
 use defmt::{error, info};
-use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Receiver;
 use embassy_time::{Duration, Instant, Ticker};
@@ -123,9 +121,15 @@ impl FlightState {
     }
 }
 
+impl<'a> Default for SystemState<'a> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'a> SystemState<'a> {
     pub fn new() -> Self {
-        let mut state = FlightState::default();
+        let state = FlightState::default();
         FLIGHT_STATE.sender().send(state); // set the state machine to PreLaunch(Startup)
 
         Self {
@@ -159,7 +163,7 @@ impl<'a> SystemState<'a> {
                     if LAUNCH_DETECTED.signaled() {
                         self.transition_to(FlightState::Ascent(AscentSubState::Burn));
                     }
-                    let has_fix = match self.gps.as_mut().map(|mut gps_recv| gps_recv.try_get()) {
+                    let has_fix = match self.gps.as_mut().map(|gps_recv| gps_recv.try_get()) {
                         Some(Some(gps)) => gps.has_fix,
                         _ => false,
                     };
@@ -186,7 +190,7 @@ impl<'a> SystemState<'a> {
                 set_control_setpoint(ControlSetpoint::Attitude(
                     attitude_target(self.launch_orientation, roll_program(time_since_ignition)),
                 ));
-                let ahrs_opt = match self.ahrs.as_mut().map(|mut ahrs| ahrs.try_get()) {
+                let ahrs_opt = match self.ahrs.as_mut().map(|ahrs| ahrs.try_get()) {
                     Some(Some(ahrs)) => Some(ahrs),
                     _ => None,
                 };
@@ -243,7 +247,7 @@ impl<'a> SystemState<'a> {
     }
 
     fn handle_ignition(&mut self) {
-        match self.ahrs.as_mut().map(|mut ahrs| ahrs.try_get()) {
+        match self.ahrs.as_mut().map(|ahrs| ahrs.try_get()) {
             Some(Some(ahrs)) => {
                 arm_control();
                 self.launch_orientation = ahrs.get_orientation_earth();

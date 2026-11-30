@@ -26,6 +26,12 @@ pub struct RollPid {
     last_time: Instant,
 }
 
+impl Default for RollPid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RollPid {
     pub fn new() -> Self {
         Self {
@@ -81,7 +87,7 @@ impl RollPid {
         // Filtered rather than raw: at the 50 Hz actuation rate the raw gyro
         // would alias high-frequency noise into the control band, and no
         // downstream filter could undo it. See GYRO_LPF_HZ.
-        let ang_accel_d: f64 = -ROLL_PID_KD * ahrs.get_angular_velocity_filtered().roll;
+        let ang_accel_d: f64 = -ROLL_PID_KD * ahrs.get_angular_velocity_body_filtered().roll;
         // TODO: The integral is unbounded, so sustained fin saturation winds it
         //  up and leaves the fins pegged after the error reverses. It wants a
         //  clamp, but the bound is a tuning decision — pick it against sim or
@@ -89,9 +95,9 @@ impl RollPid {
 
         let ang_accel_desired: f64 = ang_accel_p + ang_accel_i + ang_accel_d;
 
-        // TODO: figure out logging to SD and defmt. This fires every control
-        //  tick, so it wants to be off by default in flight.
-        // defmt::info!("roll pid: err={}, accel={}", roll_error, ang_accel_desired);
+        if cfg!(feature = "log-control-pid") {
+            defmt::info!("control pid: err={}, desired ang accel={}", roll_error, ang_accel_desired);
+        }
         ang_accel_desired
     }
 }

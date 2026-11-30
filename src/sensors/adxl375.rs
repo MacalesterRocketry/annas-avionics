@@ -79,6 +79,11 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
             match data {
                 Ok(sample) => {
                     ADXL_LATEST.sender().send(sample);
+
+                    if cfg!(feature = "log-adxl") {
+                        defmt::info!("adxl: accel={}", sample.value.accel);
+                    }
+
                     // TODO: Handle stale data; we don't actually know whether or not it's correct
                     //  maybe just check if it's different from the previous value somehow?
                 }

@@ -228,10 +228,9 @@ fn choose_filename(root_dir: &Directory<RocketSdCard<'_>, SDTimeSource, 4, 4, 1>
                 // Slice out the numeric portion (everything after "LOG" and before ".BIN")
                 let number_slice = &name_buf[3..(name_buf.len() - 4)];
 
-                if let Ok(val) = number_slice.parse::<i32>() {
-                    if val > highest_file_id {
-                        highest_file_id = val;
-                    }
+                if let Ok(val) = number_slice.parse::<i32>()
+                    && val > highest_file_id {
+                    highest_file_id = val;
                 }
             }
         }

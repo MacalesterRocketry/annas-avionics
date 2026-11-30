@@ -6,34 +6,30 @@
 
 extern crate uom;
 
+use crate::communication::sdcard::sd_logging_loop;
+use crate::config::board::ServoConfig;
+use crate::config::board::{GpsConfig, I2cConfig, IndicatorsConfig, InterruptConfig, PeripheralConfig, SdConfig};
+use crate::control::control_loop;
+use crate::navigation::ahrs::ahrs_loop;
+use crate::navigation::gps::gps_loop;
+use crate::sensors::sensor_loops;
+use crate::state::{FlightState, state_machine_loop};
+use crate::utils::errors::{Subsystem, mark_init_complete};
+use communication::indication::indicator_loop;
 use core::cell::RefCell;
 use core::future::pending;
-use crate::communication::sdcard::sd_logging_loop;
-use crate::config::board::{GpsConfig, I2cConfig, IndicatorsConfig, InterruptConfig, PeripheralConfig, SdConfig};
-use crate::config::board::ServoConfig;
-use crate::control::control_loop;
-use crate::navigation::gps::gps_loop;
-use crate::state::{state_machine_loop, FlightState, SystemState};
-use communication::indication::indicator_loop;
 use defmt::*;
 use defmt_rtt as _;
 use embassy_executor::{Executor, SpawnError, SpawnToken, Spawner};
-use embassy_futures::select::{select3, Either3};
+use embassy_rp::gpio::Input;
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::{DMA_CH0, I2C0, PIO0, UART0};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_rp::{i2c, uart};
-use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::watch::Watch;
 use static_cell::StaticCell;
-use crate::navigation::ahrs::ahrs_loop;
-use crate::sensors::adxl375::{AdxlReading, ADXL_LATEST};
-use crate::sensors::bmp390::{BmpReading, BMP_LATEST};
-use crate::sensors::lsm6dsox::{LsmReading, LSM_LATEST};
-use crate::sensors::{sensor_loops, TimedSample};
-use crate::utils::errors::{mark_init_complete, Subsystem};
 
 mod config;
 mod navigation;
@@ -122,6 +118,7 @@ async fn core0_main(
         sensor_loops(i2c_config, interrupt_config),
         ahrs_loop(),
     ).await;
+    defmt::panic!("core 1 failed all loops"); // if somehow none of them run, we have no way to recover
 }
 
 /// Core 1: everything slow or where timing is unimportant
@@ -140,6 +137,7 @@ async fn core1_main(
         gps_loop(gps_config),
         supervisor_loop(peripheral_config),
     ).await;
+    // not panicking here because these aren't quite as vital
 }
 
 // TODO: Move this function to a separate file after deciding if we actually want it

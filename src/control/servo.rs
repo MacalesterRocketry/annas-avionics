@@ -42,7 +42,7 @@ const PWM_TOP: u16 = (SYS_CLK_HZ / PWM_DIV_INT as u32 / SERVO_PWM_HZ - 1) as u16
 // A frame must be a whole number of counts, or every pulse width is skewed by
 // the rounding error. That count must also fit the 16-bit counter.
 const _: () = assert!(
-    SYS_CLK_HZ % (PWM_DIV_INT as u32 * SERVO_PWM_HZ) == 0,
+    SYS_CLK_HZ.is_multiple_of(PWM_DIV_INT as u32 * SERVO_PWM_HZ),
     "servo PWM frame is not a whole number of counts; adjust PWM_DIV_INT"
 );
 const _: () = assert!(

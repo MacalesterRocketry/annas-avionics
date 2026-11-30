@@ -69,7 +69,7 @@ impl GpsState {
     fn update(&mut self, nav_pvt: &NavPvtRef) {
         *self = Self {
             last_packet_time: Some(Instant::now()),
-            datetime: get_datetime(&nav_pvt),
+            datetime: get_datetime(nav_pvt),
             has_fix: nav_pvt.flags().contains(NavPvtFlags::GPS_FIX_OK),
             last_fix_time: if self.has_fix { Some(Instant::now()) } else { self.last_fix_time },
             latitude: Some(nav_pvt.latitude()),
@@ -80,7 +80,7 @@ impl GpsState {
             vel_north: Some(nav_pvt.vel_north()),
             satellites: Some(nav_pvt.num_satellites()),
         };
-        GPS_STATE.sender().send(self.clone());
+        GPS_STATE.sender().send(*self);
     }
 
     fn process_packets(&mut self, it: &mut UbxParserIter<FixedBuffer<1024>>) {
@@ -102,14 +102,11 @@ impl GpsState {
     }
 
     fn process_valid_packet(&mut self, p: PacketRef) {
-        match p {
-            PacketRef::NavPvt(nav_pvt) => {
-                // TODO: I'm not confident that every one of these packets
-                //  will include all the data we need. How can I find if it
-                //  does or not?
-                self.update(&nav_pvt);
-            },
-            _ => (),
+        if let PacketRef::NavPvt(nav_pvt) = p {
+            // TODO: I'm not confident that every one of these packets
+            //  will include all the data we need. How can I find if it
+            //  does or not?
+            self.update(&nav_pvt);
         }
     }
 }

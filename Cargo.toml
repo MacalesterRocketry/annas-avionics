@@ -13,9 +13,6 @@ path = "src/main.rs"
 test = false
 bench = false
 
-[registry]
-global-min-publish-age = "3 days"
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Firmware deps (no_std, target = thumbv8m.main-none-eabihf)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -38,7 +35,7 @@ cortex-m              = { version = "0.7", features = ["inline-asm"] }
 cortex-m-rt           = "0.7"
 
 # Logging / panic handling
-defmt        = "1.1"
+defmt        = "1.2"
 defmt-rtt    = "1.3"
 #panic-probe  = { version = "1.0", features = ["print-defmt"] }
 
@@ -83,7 +80,7 @@ crc = "3.4.0"
 heapless = { version = "0.9", features = ["defmt"] }
 
 # Sensors
-# TODO: Consider adding a KX134 for an accelerometer with 64G range and better precision than the ADXL375. Maybe have all three?
+# TODO: Consider adding a LSM6DSV320X, ADXL382, or KX134 for a middle-range accelerometer. Maybe also get a backup gyro.
 lsm6dsox  = "2.1" # gyro + low-G accel
 mmc5983_rs = "0.0.1" # magnetometer
 bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-time", "sync"]} # barometer
@@ -97,6 +94,43 @@ default = ["hw-v3"]
 # flight hardware is rev 2 (custom FeatherWing); rev 3 is the new RP2350 PCB.
 hw-v2 = []
 hw-v3 = []
+
+################ LOGGING #################
+
+# AHRS logging
+log-ahrs-all = ["log-ahrs-orientation", "log-ahrs-earthframe-coords", "log-ahrs-ang-vel"]
+
+log-ahrs-orientation = ["log-ahrs-euler", "log-ahrs-quat"]
+log-ahrs-euler = []
+log-ahrs-quat = []
+
+log-ahrs-earthframe-coords = ["log-ahrs-pos", "log-ahrs-vel", "log-ahrs-accel"]
+log-ahrs-pos = []
+log-ahrs-vel = []
+log-ahrs-accel = []
+
+log-ahrs-ang-vel = ["log-ahrs-ang-vel-raw", "log-ahrs-ang-vel-filtered"]
+log-ahrs-ang-vel-raw = []
+log-ahrs-ang-vel-filtered = []
+
+# Sensor logging
+log-sensors-all = ["log-lsm", "log-adxl", "log-bmp"]
+
+log-lsm = ["log-lsm-accel", "log-lsm-gyro"]
+log-lsm-accel = []
+log-lsm-gyro = []
+
+log-adxl = []
+
+log-bmp = ["log-bmp-altitude", "log-bmp-pressure", "log-bmp-temperature"]
+log-bmp-pressure = []
+log-bmp-temperature = []
+log-bmp-altitude = []
+
+# Control logging
+log-control-all = ["log-control-pid"]
+
+log-control-pid = []
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Host-side dev-deps for `cargo test` of pure-math code (Vec3, Quat, packet

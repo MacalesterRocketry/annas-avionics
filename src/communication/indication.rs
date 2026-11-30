@@ -88,14 +88,10 @@ pub async fn indicator_loop(
     let mut current_flash_is_orange = false;
     let mut currently_rendered_color: Option<LedColor> = None;
     loop {
-        let state_change = state_receiver.try_changed();
-        match state_change {
-            Some(new_state) => { // state changed
-                info!("State changed: {:?} -> {:?}", current_state, new_state);
-                current_state = new_state;
-                entered_at = Instant::now();
-            }
-            None => {}
+        if let Some(new_state) = state_receiver.try_changed() {
+            info!("State changed: {:?} -> {:?}", current_state, new_state);
+            current_state = new_state;
+            entered_at = Instant::now();
         }
         let config = current_state.indicator();
         let mut target_color = config.led;
@@ -117,10 +113,9 @@ pub async fn indicator_loop(
         }
 
         let mut pattern = config.buzzer;
-        if has_any_error() {
-            if let BeepCycle::Pulse { on_time, .. } = &mut pattern {
-                *on_time = Duration::from_secs(1); // make the buzzer beep longer when there's an error
-            }
+        if has_any_error()
+            && let BeepCycle::Pulse { on_time, .. } = &mut pattern {
+            *on_time = Duration::from_secs(1); // make the buzzer beep longer when there's an error
         }
         drive_buzzer(&mut buzzer, pattern, Instant::now() - entered_at).await;
 

@@ -274,10 +274,10 @@ impl From<Vec3> for AngularVec3 {
     }
 }
 
-impl Into<Vec3> for AngularVec3 {
+impl From<AngularVec3> for Vec3 {
     #[inline]
-    fn into(self) -> Vec3 {
-        Vec3::new(self.pitch, self.yaw, self.roll)
+    fn from(v: AngularVec3) -> Self {
+        Self::new(v.pitch, v.yaw, v.roll)
     }
 }
 

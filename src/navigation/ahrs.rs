@@ -9,10 +9,10 @@ use crate::FLIGHT_STATE;
 use crate::config::{AHRS_ACC_BETA, AHRS_MAG_BETA, G, GYRO_LPF_HZ, LAUNCH_ACCEL_THRESHOLD_G};
 use crate::sensors::adxl375::{ADXL_LATEST, AdxlReading};
 use crate::sensors::lsm6dsox::{LSM_LATEST, LsmReading};
-use crate::sensors::{AccelerometerReading, Sensor, TimedSample};
+use crate::sensors::{AccelerometerReading, TimedSample};
 use crate::utils::duration_to_seconds;
 use crate::utils::errors::{mark_init_complete, report_init_error, Subsystem, SubsystemError};
-use crate::utils::math::{AngularVec3, Grad4, Quat, Vec3, axis_angle_rad_to_quat};
+use crate::utils::math::{axis_angle_rad_to_quat, AngularVec3, Grad4, Quat, Vec3, calculate_pitch_deg, calculate_yaw_deg, calculate_roll_deg};
 use crate::utils::{deserialize_instant, serialize_instant};
 use core::cmp::PartialEq;
 use core::f64::consts::PI;
@@ -45,10 +45,10 @@ pub struct AhrsState {
     pub acceleration_earth: Vec3,
     pub velocity_earth: Vec3, // TODO: Might not be a bad idea to make earth-frame and body-frame separate types with into() between them
     pub position_earth: Vec3,
-    pub angular_velocity_body: AngularVec3,
+    pub angular_velocity_body_raw: AngularVec3,
     /// [`angular_velocity_body`](Self::angular_velocity_body) low-passed at
     /// [`GYRO_LPF_HZ`]. Use this for control; the raw field is for logging.
-    pub angular_velocity_filtered: AngularVec3,
+    pub angular_velocity_body_filtered: AngularVec3,
     pub mode: AhrsMode,
     // TODO: Add some sort of validity flag here to disable the control system if we don't have good gyro or AHRS hasn't settled?
 }
@@ -61,8 +61,8 @@ impl Default for AhrsState {
             acceleration_earth: Vec3::ZERO,
             velocity_earth: Vec3::ZERO,
             position_earth: Vec3::ZERO,
-            angular_velocity_body: AngularVec3::ZERO,
-            angular_velocity_filtered: AngularVec3::ZERO,
+            angular_velocity_body_raw: AngularVec3::ZERO,
+            angular_velocity_body_filtered: AngularVec3::ZERO,
             mode: AhrsMode::Ground,
         }
     }
@@ -70,12 +70,10 @@ impl Default for AhrsState {
 
 impl AhrsState {
     pub fn update(&mut self, gyro: AngularVec3, accel: Option<Vec3>, mag: Option<Vec3>, now: Instant) {
-        if self.mode == AhrsMode::Ground {
-            if let Some(accel) = accel {
-                if accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
-                    self.set_mode(AhrsMode::Flight);
-                }
-            }
+        if self.mode == AhrsMode::Ground
+            && let Some(accel) = accel
+            && accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
+            self.set_mode(AhrsMode::Flight);
         }
         let dt = now - self.last_update;
         self.last_update = now;
@@ -119,7 +117,7 @@ impl AhrsState {
         self.velocity_earth += self.acceleration_earth * dt_seconds;
         self.position_earth += self.velocity_earth * dt_seconds;
 
-        self.angular_velocity_body = gyro; // still in body frame, but we can use it for control
+        self.angular_velocity_body_raw = gyro; // still in body frame, but we can use it for control
 
         // Anti-alias the gyro for the 50 Hz control loop, which cannot undo
         // this after the fact — see GYRO_LPF_HZ. Alpha is derived from the
@@ -127,37 +125,7 @@ impl AhrsState {
         // cutoff around with it.
         let tau = 1.0 / (2.0 * PI * GYRO_LPF_HZ);
         let alpha = dt_seconds / (dt_seconds + tau);
-        self.angular_velocity_filtered += (gyro - self.angular_velocity_filtered) * alpha;
-
-        // // TODO: figure out debug stuff for Rust
-        // // CONTINUOUS ORIENTATION MONITORING/Active Tracking
-        // #if DEBUG and DEBUG_PRINT_ORIENTATION
-        // static unsigned long lastPrint = 0;
-        // if (now_micros - lastPrint > 100000) {
-        //     // Convert quaternion to Euler angles
-        //     const double roll = calculate_roll_deg(self.q);
-        //     const double pitch = calculate_pitch_deg(self.q);
-        //     const double yaw = calculate_yaw_deg(self.q);
-        //
-        //     // Display orientation and earth-frame data
-        //     Serial.println("ROCKET ORIENTATION");
-        //     Serial.printf("Quaternion: w=%.3f, x=%.3f, y=%.3f, z=%.3f\r\n",
-        //                   self.q.w, self.q.x, self.q.y, self.q.z);
-        //     Serial.printf("Euler: Roll=%.1f°, Pitch=%.1f°, Yaw=%.1f°\r\n",
-        //                   roll, pitch, yaw);
-        //     Serial.printf("Earth Accel: X=%.2f, Y=%.2f, Z=%.2f m/s²\r\n",
-        //                   self.acceleration_earth.x, self.acceleration_earth.y, self.acceleration_earth.z);
-        //     Serial.printf("Rocket Accel: X=%.2f, y=%.2f, Z=%.2f m/s²\r\n",
-        //                   accel.x, accel.y, accel.z);
-        //     Serial.printf("Earth Velocity: X=%.2f, Y=%.2f, Z=%.2f m/s\r\n",
-        //                   self.velocity_earth.x, self.velocity_earth.y, self.velocity_earth.z);
-        //     Serial.printf("Earth Position: X=%.2f, Y=%.2f, Z=%.2f m\r\n",
-        //                   self.position_earth.x, self.position_earth.y, self.position_earth.z);
-        //     Serial.println("==========================");
-        //
-        //     lastPrint = now_micros;
-        // }
-        // #endif
+        self.angular_velocity_body_filtered += (gyro - self.angular_velocity_body_filtered) * alpha;
     }
 
     // TODO: Should this be a fn or just direct property access?
@@ -182,9 +150,9 @@ impl AhrsState {
     pub const fn get_acceleration_earth(&self) -> Vec3 { self.acceleration_earth }
     pub const fn get_velocity_earth(&self) -> Vec3 { self.velocity_earth }
     pub const fn get_position_earth(&self) -> Vec3 { self.position_earth }
-    pub const fn get_angular_velocity_body(&self) -> AngularVec3 { self.angular_velocity_body }
+    pub const fn get_angular_velocity_body_raw(&self) -> AngularVec3 { self.angular_velocity_body_raw }
     /// Low-passed body rates. This is the one control should use — see [`GYRO_LPF_HZ`].
-    pub const fn get_angular_velocity_filtered(&self) -> AngularVec3 { self.angular_velocity_filtered }
+    pub const fn get_angular_velocity_body_filtered(&self) -> AngularVec3 { self.angular_velocity_body_filtered }
 }
 
 // build delta quaternion(propagation) from angular rate omega (rad/s) and dt
@@ -294,7 +262,7 @@ fn madgwick_correction_step(q_pred: Quat, // predicted quaternion (gyro-propagat
         Some(acc) => {
             let na = acc.norm();
             // Skip gravity-based accelerometer correction if the measurement doesn't seem like gravity (like during burn or coast)
-            if na >= 0.5 * G && na <= 2.0 * G {
+            if (0.5 * G..=2.0 * G).contains(&na) {
                 let a_n = acc / na; // normalized accelerometer measurement
                 compute_accelerometer_gradient(a_n, q)
             } else {
@@ -399,5 +367,29 @@ pub async fn ahrs_loop() {
         // Read/drain FIFO, publish AHRS, mark healthy.
         ahrs.update(gyro, accel, mag, lsm_sample.sampled_at);
         AHRS_STATE.sender().send(ahrs);
+
+        // logging
+        if cfg!(feature = "log-ahrs-euler") {
+            let euler = AngularVec3 { pitch: calculate_pitch_deg(ahrs.q), yaw: calculate_yaw_deg(ahrs.q), roll: calculate_roll_deg(ahrs.q) };
+            info!("AHRS Euler orientation: {:?}", euler);
+        }
+        if cfg!(feature = "log-ahrs-quat") {
+            info!("AHRS quaternion: {:?}", ahrs.q);
+        }
+        if cfg!(feature = "log-ahrs-pos") {
+            info!("AHRS position: {:?}", ahrs.position_earth);
+        }
+        if cfg!(feature = "log-ahrs-vel") {
+            info!("AHRS velocity: {:?}", ahrs.velocity_earth);
+        }
+        if cfg!(feature = "log-ahrs-accel") {
+            info!("AHRS acceleration: {:?}", ahrs.acceleration_earth);
+        }
+        if cfg!(feature = "log-ahrs-ang-vel-raw") {
+            info!("AHRS angular velocity raw: {:?}", ahrs.angular_velocity_body_raw);
+        }
+        if cfg!(feature = "log-ahrs-ang-vel-filtered") {
+            info!("AHRS angular velocity filtered: {:?}", ahrs.angular_velocity_body_filtered);
+        }
     }
 }
