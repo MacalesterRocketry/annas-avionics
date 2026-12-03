@@ -25,7 +25,7 @@ rustflags = [
 target = "thumbv8m.main-none-eabihf"
 
 [env]
-DEFMT_LOG = "debug"
+DEFMT_LOG = "info"
 
 [registry]
 global-min-publish-age = "3 days"

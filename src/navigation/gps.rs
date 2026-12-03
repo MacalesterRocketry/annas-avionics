@@ -7,18 +7,19 @@
 
 #![allow(dead_code, unused_variables)]
 
-use crate::config::board::GpsConfig;
-use crate::utils::{deserialize_instant_opt, serialize_instant_opt};
-use crate::utils::errors::{Subsystem, mark_init_complete};
 use crate::Irqs;
+use crate::config::board::GpsConfig;
+use crate::utils::errors::{Subsystem, mark_init_complete};
+use crate::utils::time::{BootTime, WallTime};
 use chrono::prelude::*;
 use defmt::{Format, info};
 use embassy_rp::uart;
 use embassy_rp::uart::BufferedUart;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Timer};
 use embedded_io_async::{Read, Write};
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use ublox::cfg_msg::CfgMsgSinglePortBuilder;
 use ublox::cfg_prt::{CfgPrtUartBuilder, UartMode, UartPortId};
@@ -30,32 +31,28 @@ use ublox::{FixedBuffer, Parser, UbxPacket, UbxParserIter};
 
 pub static GPS_STATE: Watch<CriticalSectionRawMutex, GpsState, 3> = Watch::new();
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
 pub struct GpsState {
-    #[serde(serialize_with = "serialize_instant_opt")]
-    #[serde(deserialize_with = "deserialize_instant_opt")]
-    pub last_packet_time: Option<Instant>, // TODO: We should probably combine Instant and DateTime one shared struct that implements Serialize.
-    #[serde(serialize_with = "serialize_instant_opt")]
-    #[serde(deserialize_with = "deserialize_instant_opt")]
-    pub last_fix_time: Option<Instant>,
+    pub packet_boottime: Option<BootTime>,
+    pub packet_walltime: Option<WallTime>,
+    pub last_fix_time: Option<BootTime>,
     pub has_fix: bool,
-    pub datetime: Option<DateTime<Utc>>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
-    pub altitude_sealevel: Option<f64>,
-    pub vel_down: Option<f64>,
-    pub vel_east: Option<f64>,
-    pub vel_north: Option<f64>,
+    pub altitude_sealevel: Option<f32>,
+    pub vel_down: Option<f32>,
+    pub vel_east: Option<f32>,
+    pub vel_north: Option<f32>,
     pub satellites: Option<u8>,
 }
 
 impl GpsState {
     pub fn new() -> Self {
         Self {
-            last_packet_time: None,
+            packet_boottime: None,
+            packet_walltime: None,
             last_fix_time: None,
             has_fix: false,
-            datetime: None,
             latitude: None,
             longitude: None,
             altitude_sealevel: None,
@@ -67,17 +64,19 @@ impl GpsState {
     }
 
     fn update(&mut self, nav_pvt: &NavPvtRef) {
+        let now = BootTime::now();
+        let has_fix = nav_pvt.flags().contains(NavPvtFlags::GPS_FIX_OK);
         *self = Self {
-            last_packet_time: Some(Instant::now()),
-            datetime: get_datetime(nav_pvt),
-            has_fix: nav_pvt.flags().contains(NavPvtFlags::GPS_FIX_OK),
-            last_fix_time: if self.has_fix { Some(Instant::now()) } else { self.last_fix_time },
+            packet_boottime: Some(now),
+            packet_walltime: get_datetime(nav_pvt),
+            has_fix,
+            last_fix_time: if has_fix { Some(now) } else { self.last_fix_time },
             latitude: Some(nav_pvt.latitude()),
             longitude: Some(nav_pvt.longitude()),
-            altitude_sealevel: Some(nav_pvt.height_msl()),
-            vel_down: Some(nav_pvt.vel_down()),
-            vel_east: Some(nav_pvt.vel_east()),
-            vel_north: Some(nav_pvt.vel_north()),
+            altitude_sealevel: Some(nav_pvt.height_msl() as f32),
+            vel_down: Some(nav_pvt.vel_down() as f32),
+            vel_east: Some(nav_pvt.vel_east() as f32),
+            vel_north: Some(nav_pvt.vel_north() as f32),
             satellites: Some(nav_pvt.num_satellites()),
         };
         GPS_STATE.sender().send(*self);
@@ -183,7 +182,7 @@ async fn init_gps(gps_config: GpsConfig) -> BufferedUart {
     uart
 }
 
-fn get_datetime(nav_pvt: &NavPvtRef) -> Option<DateTime<Utc>> {
+fn get_datetime(nav_pvt: &NavPvtRef) -> Option<WallTime> {
     let date = NaiveDate::from_ymd_opt(
         nav_pvt.year() as i32,
         nav_pvt.month() as u32,
@@ -197,5 +196,5 @@ fn get_datetime(nav_pvt: &NavPvtRef) -> Option<DateTime<Utc>> {
         nav_pvt.nanosec() as u32
     )?;
 
-    Some(time.and_utc())
+    Some(WallTime(time.and_utc()))
 }

@@ -1,41 +1,30 @@
-//! SD card binary logging. Skeleton.
-//!
-//! Multicore design: the hot-loop tasks (sensor read, AHRS, control) call
-//! `log_*` functions that just push a fixed-size `LogPacket` enum into an
-//! Embassy SPSC channel. A dedicated `sd_writer_task` running on **core 1**
-//! pops packets, serializes them via the writers in `crate::log_packets`,
-//! and writes to the file. `dataFile.sync()` becomes an `f.flush().await`
-//! every `SYNC_INTERVAL_MS` — non-blocking from core 0's perspective.
-//!
-//! This is the single biggest architectural win over the C++ version: in
-//! C++, `dataFile.sync()` blocks the AHRS loop for ~30 ms whenever it fires.
-//! On Embassy that 30 ms lives on core 1 and never touches the control path.
-
 #![allow(dead_code, unused_variables)]
 
-use core::fmt::Write;
 use crate::config::board::SdConfig;
 use crate::utils::errors::{Subsystem, mark_init_complete};
+use crate::utils::errors::{SubsystemError, report_init_error, report_runtime_error};
+use crate::utils::unwrap_infallible;
 use chrono::DateTime;
+use core::fmt::Write;
 use core::ops::ControlFlow;
 use crc::Crc;
 use defmt::Format;
+use embassy_futures::select::{select, Either};
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::SPI0;
 use embassy_rp::spi;
 use embassy_rp::spi::{Blocking, Spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Delay, Instant};
+use embassy_time::{Delay, Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use embedded_sdmmc::Mode::ReadWriteCreate;
 use embedded_sdmmc::{Directory, File, SdCard, SdCardError, TimeSource, Timestamp, VolumeManager};
 use heapless::String;
+use postcard::experimental::max_size::MaxSize;
 use postcard::ser_flavors::crc::CrcModifier;
 use postcard::ser_flavors::{Cobs, Slice};
 use serde::{Deserialize, Serialize};
-use crate::utils::errors::{SubsystemError, report_init_error, report_runtime_error};
-use crate::utils::unwrap_infallible;
 
 /// Everything that can go wrong in the SD card logging subsystem.
 ///
@@ -52,6 +41,8 @@ pub enum SdError {
     LogDirFull,
     /// The SD card channel is full and cannot accept new log packets.
     LogChannelFull,
+    /// The SD write buffer is full. This is fully a bug and should not ever happen.
+    WriteBufferFull,
 }
 
 impl From<embedded_sdmmc::Error<SdCardError>> for SdError {
@@ -66,13 +57,19 @@ impl From<postcard::Error> for SdError {
     }
 }
 
+impl From<heapless::CapacityError> for SdError {
+    fn from(_: heapless::CapacityError) -> Self {
+        Self::WriteBufferFull
+    }
+}
+
 impl SubsystemError for SdError {
     fn subsystem(&self) -> Subsystem {
         Subsystem::SD_CARD
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
 pub enum LogEntry {
     GPS(crate::navigation::gps::GpsState),
     State(crate::state::FlightState),
@@ -80,9 +77,10 @@ pub enum LogEntry {
     AHRS(crate::navigation::ahrs::AhrsState),
     Control(crate::state::ControlSetpoint),
     // TODO: Add some way to note PID, fin, and servo outputs (desired angular acceleration, desired deflection angle, and actual deflection angle).
+    // Error(crate::utils::errors::SubsystemError)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
 pub struct LogPacket {
     pub timestamp_us: u64,
     pub entry: LogEntry,
@@ -119,6 +117,7 @@ impl TimeSource for SDTimeSource {
 pub static SD_LOGGING_CHANNEL: Channel<CriticalSectionRawMutex, LogPacket, 256> = Channel::new();
 
 const CRC: Crc<u32> = Crc::<u32>::new(&crc::CRC_32_ISCSI);
+const WRITE_BUFFER_SIZE: usize = 512;
 pub async fn sd_logging_loop(sd_config: SdConfig) {
     let sd_receiver = SD_LOGGING_CHANNEL.receiver();
 
@@ -133,57 +132,81 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
         }
     };
 
-    const WRITE_BUFFER_SIZE: usize = 512;
-    let mut write_buffer = [0u8; WRITE_BUFFER_SIZE];
-    let mut buffer_index = 0;
+    let mut write_buffer = heapless::Vec::<u8, WRITE_BUFFER_SIZE>::new();
 
     mark_init_complete(Subsystem::SD_CARD);
+
+    let mut last_flush = Instant::now();
     loop {
-        let packet = sd_receiver.receive().await;
-
-        // TODO: figure out what the length of the serialized maximum packet is. Can that be programmatic?
-        let buf = &mut [0u8; 128];
-        // `Cobs::try_new` and `serialize_with_flavor` both fail with `postcard::Error`,
-        // so `and_then` folds them into one result rather than panicking on the former.
-        let ser_result = Cobs::try_new(Slice::new(buf)).and_then(|cobs| {
-            postcard::serialize_with_flavor::<LogPacket, _, _>(
-                &packet,
-                CrcModifier::new(cobs, CRC.digest()),
-            )
-        });
-
-        // TODO: add ability to close SD card
-        match ser_result {
-            Ok(serialized_packet) => {
-                let mut packet_remaining_bytes = serialized_packet;
-
-                while !packet_remaining_bytes.is_empty() {
-                    let buffer_space_left = WRITE_BUFFER_SIZE - buffer_index;
-                    let chunk_size = packet_remaining_bytes.len().min(buffer_space_left); // how much can be written before either the buffer is full or the packet is finished
-
-                    write_buffer[buffer_index..buffer_index + chunk_size]
-                        .copy_from_slice(&packet_remaining_bytes[..chunk_size]);
-
-                    buffer_index += chunk_size;
-                    packet_remaining_bytes = &mut packet_remaining_bytes[chunk_size..]; // chop off the part that's been written to the buffer
-
-                    // If buffer is full, flush it and reset so we can log the rest of the packet
-                    if buffer_index >= WRITE_BUFFER_SIZE { // should never be >, but might as well be safe
-                        // TODO: This doesn't write by blocks, since it's in a file. Figure out what's most efficient.
-                        if let Err(e) = file.write(&write_buffer) {
-                            report_runtime_error(SdError::from(e));
-                        }
-                        // TODO: Should we write multiple blocks at once? Would require a small refactor.
-                        buffer_index = 0;
-                    }
+        match select(
+            sd_receiver.receive(),
+            Timer::at(last_flush + Duration::from_secs(5))
+        ).await {
+            Either::First(packet) => { // got a new packet to write
+                write_packet(&file, &mut write_buffer, &packet);
+            }
+            Either::Second(_) => { // time to flush out the buffer to the SD
+                last_flush = Instant::now();
+                // write out any remaining data in the buffer
+                if !write_buffer.is_empty() {
+                    write_chunk(&file, &mut write_buffer);
+                }
+                if let Err(e) = file.flush() {
+                    report_runtime_error(SdError::from(e));
                 }
             }
-            Err(e) => {
-                report_runtime_error(SdError::from(e));
-                // TODO: Should probably add some packet saying there was an error (though who knows if it can be logged)
+        };
+    }
+}
+
+fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
+    // 4 extra bytes for the CRC, plus 1 for the COBS terminator
+    let buf = &mut [0u8; cobs::max_encoding_length(LogPacket::POSTCARD_MAX_SIZE + 4) + 1];
+    // `Cobs::try_new` and `serialize_with_flavor` both fail with `postcard::Error`,
+    // so `and_then` folds them into one result rather than panicking on the former.
+    // This bit serializes the packet into a temporary buffer, with COBS encoding for easy reading
+    // (even if a packet is corrupted) and a CRC for error checking.
+    let ser_result = Cobs::try_new(Slice::new(buf)).and_then(|cobs| {
+        postcard::serialize_with_flavor::<LogPacket, _, _>(
+            packet,
+            CrcModifier::new(cobs, CRC.digest()),
+        )
+    });
+
+    // TODO: add ability to close SD card
+    match ser_result {
+        Ok(serialized_packet) => {
+            let mut packet_remaining_bytes = serialized_packet;
+
+            while !packet_remaining_bytes.is_empty() {
+                let buffer_space_left = write_buffer.capacity() - write_buffer.len();
+                let chunk_size = packet_remaining_bytes.len().min(buffer_space_left); // how much can be written before either the buffer is full or the packet is finished
+
+                write_buffer.extend_from_slice(&packet_remaining_bytes[..chunk_size])
+                    .unwrap_or_else(|e| report_runtime_error(SdError::from(e)));
+
+                packet_remaining_bytes = &mut packet_remaining_bytes[chunk_size..]; // chop off the part that's been written to the buffer
+
+                // If buffer is full, flush it and reset so we can log the rest of the packet
+                if write_buffer.is_full() {
+                    // TODO: This doesn't write by blocks, since it's in a file. Figure out what's most efficient.
+                    // TODO: Should we write multiple blocks at once? Would require a small refactor.
+                    write_chunk(file, write_buffer);
+                }
             }
         }
+        Err(e) => {
+            report_runtime_error(SdError::from(e));
+            // TODO: Should probably add some packet saying there was an error (though who knows if it can be logged)
+        }
     }
+}
+
+fn write_chunk(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>) {
+    if let Err(e) = file.write(write_buffer) {
+        report_runtime_error(SdError::from(e));
+    }
+    write_buffer.clear();
 }
 
 type RocketSdCard<'a> = SdCard<ExclusiveDevice<Spi<'a, SPI0, Blocking>, Output<'a>, Delay>, Delay>;

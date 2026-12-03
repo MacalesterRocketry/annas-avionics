@@ -6,14 +6,13 @@
 //  Figure out a way to do that.
 
 use crate::FLIGHT_STATE;
-use crate::config::{AHRS_ACC_BETA, AHRS_MAG_BETA, G, GYRO_LPF_HZ, LAUNCH_ACCEL_THRESHOLD_G};
+use crate::config::{AHRS_ACC_BETA, AHRS_MAG_BETA, G, GYRO_LPF_HZ};
 use crate::sensors::adxl375::{ADXL_LATEST, AdxlReading};
 use crate::sensors::lsm6dsox::{LSM_LATEST, LsmReading};
 use crate::sensors::{AccelerometerReading, TimedSample};
 use crate::utils::duration_to_seconds;
 use crate::utils::errors::{mark_init_complete, report_init_error, Subsystem, SubsystemError};
 use crate::utils::math::{axis_angle_rad_to_quat, AngularVec3, Grad4, Quat, Vec3, calculate_pitch_deg, calculate_yaw_deg, calculate_roll_deg};
-use crate::utils::{deserialize_instant, serialize_instant};
 use core::cmp::PartialEq;
 use core::f64::consts::PI;
 use defmt::info;
@@ -21,27 +20,24 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant};
 use libm::sqrt;
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use crate::communication::sdcard::{log_packet, LogEntry};
 
 /// Latest AHRS solution, published once per sensor sample.
 pub static AHRS_STATE: Watch<CriticalSectionRawMutex, AhrsState, 2> = Watch::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum AhrsMode {
     Ground,
     Flight,
 }
 
-/// Mutable AHRS runtime state. Owned by the sensor task, which calls
-/// [`update`](AhrsState::update) each sample and publishes the result to
-/// [`AHRS_STATE`] for the control loop to read.
-// #[derive(Debug, Clone, Copy)]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+/// Central AHRS (attitude and heading reference system) state, which includes all the data about
+/// the rocket's orientation and position and gets sent to the AHRS_STATE watch each update.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub struct AhrsState {
     pub q: Quat,
-    #[serde(serialize_with = "serialize_instant")]
-    #[serde(deserialize_with = "deserialize_instant")]
-    pub last_update: Instant,
     pub acceleration_earth: Vec3,
     pub velocity_earth: Vec3, // TODO: Might not be a bad idea to make earth-frame and body-frame separate types with into() between them
     pub position_earth: Vec3,
@@ -57,7 +53,6 @@ impl Default for AhrsState {
     fn default() -> Self {
         Self {
             q: Quat::IDENTITY,
-            last_update: Instant::now(),
             acceleration_earth: Vec3::ZERO,
             velocity_earth: Vec3::ZERO,
             position_earth: Vec3::ZERO,
@@ -69,15 +64,7 @@ impl Default for AhrsState {
 }
 
 impl AhrsState {
-    pub fn update(&mut self, gyro: AngularVec3, accel: Option<Vec3>, mag: Option<Vec3>, now: Instant) {
-        if self.mode == AhrsMode::Ground
-            && let Some(accel) = accel
-            && accel.mag() / G > LAUNCH_ACCEL_THRESHOLD_G {
-            self.set_mode(AhrsMode::Flight);
-        }
-        let dt = now - self.last_update;
-        self.last_update = now;
-
+    pub fn update(&mut self, gyro: AngularVec3, accel: Option<Vec3>, mag: Option<Vec3>, dt: Duration) {
         // usually like .005s, so if it's far greater, skip so we don't get huge jumps in orientation from bad timing
         if dt <= Duration::from_millis(0) || dt > Duration::from_millis(100) {
             return; // Invalid time step, skip update
@@ -136,11 +123,6 @@ impl AhrsState {
     pub const fn zero_pos_vel(&mut self) {
         self.position_earth = Vec3::ZERO;
         self.velocity_earth = Vec3::ZERO;
-    }
-
-    // TODO: should this function exist? Should it just be new()?
-    pub fn start(&mut self) {
-        self.last_update = Instant::now();
     }
 
     // TODO: Right now, other modules can access the struct directly. Either remove these
@@ -355,6 +337,7 @@ pub async fn ahrs_loop() {
     mark_init_complete(Subsystem::AHRS);
 
     // TODO: Add a validity flag so the control loop disarms itself
+    let mut last_update = Instant::now();
     loop {
         let lsm_sample = lsm_rx.changed().await;
         let flight_state = state_rx.try_get().unwrap_or_default();
@@ -365,8 +348,11 @@ pub async fn ahrs_loop() {
         let mag = None;
 
         // Read/drain FIFO, publish AHRS, mark healthy.
-        ahrs.update(gyro, accel, mag, lsm_sample.sampled_at);
+        let dt = lsm_sample.sampled_at - last_update;
+        last_update = lsm_sample.sampled_at;
+        ahrs.update(gyro, accel, mag, dt);
         AHRS_STATE.sender().send(ahrs);
+        log_packet(LogEntry::AHRS(ahrs));
 
         // logging
         if cfg!(feature = "log-ahrs-euler") {

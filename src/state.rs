@@ -14,7 +14,9 @@ use defmt::{error, info};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Receiver;
 use embassy_time::{Duration, Instant, Ticker};
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use crate::communication::sdcard::{log_packet, LogEntry};
 pub(crate) use crate::control::{disarm_control, set_control_setpoint, ControlSetpoint, arm_control};
 use crate::sensors::lsm6dsox::LAUNCH_DETECTED;
 
@@ -26,7 +28,7 @@ pub struct SystemState<'a> {
     pub(crate) launch_orientation: Quat,
     pub(crate) last_tick: Instant,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum FlightState {
     PreLaunch(GroundSubState),
     Ascent(AscentSubState),
@@ -34,25 +36,25 @@ pub enum FlightState {
     Landed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum GroundSubState {
     Startup,
     ReadyToLaunch(ReadyToLaunchSubState),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum ReadyToLaunchSubState {
     WaitingForGPS,
     GPSLock,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum AscentSubState {
     Burn,
     Coast,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
 pub enum DescentSubState {
     DrogueDeploy,
     MainDeploy,
@@ -244,6 +246,7 @@ impl<'a> SystemState<'a> {
 
         self.state = next_state;
         FLIGHT_STATE.sender().send(next_state);
+        log_packet(LogEntry::State(next_state));
     }
 
     fn handle_ignition(&mut self) {
