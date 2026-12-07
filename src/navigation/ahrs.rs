@@ -21,13 +21,14 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant};
 use libm::sqrt;
 use postcard::experimental::max_size::MaxSize;
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use crate::communication::sdcard::{log_packet, LogEntry};
 
 /// Latest AHRS solution, published once per sensor sample.
 pub static AHRS_STATE: Watch<CriticalSectionRawMutex, AhrsState, 2> = Watch::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum AhrsMode {
     Ground,
     Flight,
@@ -35,7 +36,7 @@ pub enum AhrsMode {
 
 /// Central AHRS (attitude and heading reference system) state, which includes all the data about
 /// the rocket's orientation and position and gets sent to the AHRS_STATE watch each update.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub struct AhrsState {
     pub q: Quat,
     pub acceleration_earth: Vec3,
@@ -291,7 +292,7 @@ pub fn rotate_earth_to_body(q: Quat, v_e: Vec3) -> Vec3 {
 }
 
 #[derive(Debug, defmt::Format)]
-pub enum AhrsError { // TODO: implement
+pub enum AhrsError {
     NoFlightStateReceiver,
     NoLSMReceiver,
     NoADXLReceiver,

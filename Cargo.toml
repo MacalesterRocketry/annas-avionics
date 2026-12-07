@@ -73,6 +73,7 @@ embedded-sdmmc = { version = "0.10", default-features = false, features = ["defm
 serde = { version = "1.0", default-features = false, features = ["derive"] }
 # postcard is a serde serializer for a compact binary format, which we use for SD card storage.
 postcard = { version = "1.2", features = ["use-defmt", "use-crc", "experimental-derive"] }
+postcard-schema = { version = "0.5.0-rc.2", features = ["derive", "defmt-v1", "chrono-v0_4", "uom-v0_38"] }
 cobs = { version = "0.3", default-features = false }
 # crc is used by postcard for CRC32 checksums on SD card packets.
 crc = "3.4"

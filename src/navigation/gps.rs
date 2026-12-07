@@ -1,5 +1,3 @@
-//! GPS driver for the u-blox MAX-M10S.
-//!
 //! This module provides a driver for the u-blox MAX-M10S GPS/GNSS module, which is used to
 //! obtain position, velocity, and time information.
 //!
@@ -20,6 +18,7 @@ use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Timer};
 use embedded_io_async::{Read, Write};
 use postcard::experimental::max_size::MaxSize;
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use ublox::cfg_msg::CfgMsgSinglePortBuilder;
 use ublox::cfg_prt::{CfgPrtUartBuilder, UartMode, UartPortId};
@@ -31,7 +30,7 @@ use ublox::{FixedBuffer, Parser, UbxPacket, UbxParserIter};
 
 pub static GPS_STATE: Watch<CriticalSectionRawMutex, GpsState, 3> = Watch::new();
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize, Schema)]
 pub struct GpsState {
     pub packet_boottime: Option<BootTime>,
     pub packet_walltime: Option<WallTime>,
@@ -141,6 +140,7 @@ async fn init_gps(gps_config: GpsConfig) -> BufferedUart {
     let c = gps_config;
 
     // Configure UART
+    // TODO: move to I2C
     let mut config = uart::Config::default();
     config.baudrate = 9600; // TODO: Do I want to make it faster?
     config.parity = uart::Parity::ParityNone;

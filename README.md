@@ -42,7 +42,7 @@ Supports a buzzer with built-in driver circuitry for state notification; PWM buz
 
 ## Log decoder
 
-Use `decoder.py` to decode a `logNN.bin` file to CSV and optionally re-export a filtered binary by timestamp (`micros`) range.
+Use `platformio/decoder.py` to decode a `logNN.bin` file to CSV and optionally re-export a filtered binary by timestamp (`micros`) range.
 
 ```bash
 python decoder.py --search-dir /path/to/sd_dump --start-micros 1200000 --end-micros 15200000 --output-bin ignition_to_landing.bin --output-csv ignition_to_landing.csv

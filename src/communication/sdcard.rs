@@ -9,7 +9,7 @@ use core::fmt::Write;
 use core::ops::ControlFlow;
 use crc::Crc;
 use defmt::Format;
-use embassy_futures::select::{select, Either};
+use embassy_futures::select::{Either, select};
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::SPI0;
 use embassy_rp::spi;
@@ -24,6 +24,7 @@ use heapless::String;
 use postcard::experimental::max_size::MaxSize;
 use postcard::ser_flavors::crc::CrcModifier;
 use postcard::ser_flavors::{Cobs, Slice};
+use postcard_schema::{Schema, schema_table};
 use serde::{Deserialize, Serialize};
 
 /// Everything that can go wrong in the SD card logging subsystem.
@@ -69,7 +70,7 @@ impl SubsystemError for SdError {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize, Schema)]
 pub enum LogEntry {
     GPS(crate::navigation::gps::GpsState),
     State(crate::state::FlightState),
@@ -133,6 +134,8 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
     };
 
     let mut write_buffer = heapless::Vec::<u8, WRITE_BUFFER_SIZE>::new();
+    let table = schema_table!(LogEntry);
+    // TODO: write this table to the SD card
 
     mark_init_complete(Subsystem::SD_CARD);
 
@@ -161,12 +164,12 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
 
 fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
     // 4 extra bytes for the CRC, plus 1 for the COBS terminator
-    let buf = &mut [0u8; cobs::max_encoding_length(LogPacket::POSTCARD_MAX_SIZE + 4) + 1];
+    let packet_buffer = &mut [0u8; cobs::max_encoding_length(LogPacket::POSTCARD_MAX_SIZE + 4) + 1];
     // `Cobs::try_new` and `serialize_with_flavor` both fail with `postcard::Error`,
     // so `and_then` folds them into one result rather than panicking on the former.
     // This bit serializes the packet into a temporary buffer, with COBS encoding for easy reading
     // (even if a packet is corrupted) and a CRC for error checking.
-    let ser_result = Cobs::try_new(Slice::new(buf)).and_then(|cobs| {
+    let ser_result = Cobs::try_new(Slice::new(packet_buffer)).and_then(|cobs| {
         postcard::serialize_with_flavor::<LogPacket, _, _>(
             packet,
             CrcModifier::new(cobs, CRC.digest()),

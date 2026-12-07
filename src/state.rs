@@ -15,6 +15,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Receiver;
 use embassy_time::{Duration, Instant, Ticker};
 use postcard::experimental::max_size::MaxSize;
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use crate::communication::sdcard::{log_packet, LogEntry};
 pub(crate) use crate::control::{disarm_control, set_control_setpoint, ControlSetpoint, arm_control};
@@ -28,7 +29,7 @@ pub struct SystemState<'a> {
     pub(crate) launch_orientation: Quat,
     pub(crate) last_tick: Instant,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum FlightState {
     PreLaunch(GroundSubState),
     Ascent(AscentSubState),
@@ -36,25 +37,25 @@ pub enum FlightState {
     Landed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum GroundSubState {
     Startup,
     ReadyToLaunch(ReadyToLaunchSubState),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum ReadyToLaunchSubState {
     WaitingForGPS,
     GPSLock,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum AscentSubState {
     Burn,
     Coast,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum DescentSubState {
     DrogueDeploy,
     MainDeploy,

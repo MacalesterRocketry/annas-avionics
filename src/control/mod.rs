@@ -31,6 +31,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Ticker};
 use postcard::experimental::max_size::MaxSize;
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use crate::utils::math::Quat;
 
@@ -74,7 +75,7 @@ impl SubsystemError for ControlError {
 /// What the control loop should be doing. The state machine owns the mission
 /// timeline, so it decides the attitude to hold; the control loop only knows how
 /// to get there.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
 pub enum ControlSetpoint {
     /// Fins centered, PID held in reset.
     Neutral,
