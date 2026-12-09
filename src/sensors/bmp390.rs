@@ -56,12 +56,12 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
     type Reading = BmpReading;
     type Error = Error;
 
-    async fn wait_for_interrupt(&mut self) -> Result<(), Self::Error> where Self: Sized {
+    async fn wait_for_interrupt(&mut self) -> Result<Instant, Self::Error> where Self: Sized {
         pending().await
         // TODO: actually set up the interrupt
     }
 
-    fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> {
+    fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
         let measurement = self.driver.measure().map_err(|_| Error::Read)?; // TODO: handle error better
         // TODO: wait for interrupt
         Ok(TimedSample {
@@ -71,7 +71,7 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
                 temperature: measurement.temperature.get::<uom::si::thermodynamic_temperature::degree_celsius>(),
                 altitude: measurement.altitude.get::<uom::si::length::meter>(),
             },
-            sampled_at: Instant::now(),
+            sampled_at: time,
             stale: false,
         })
     }

@@ -132,22 +132,22 @@ pub trait Sensor {
     type Reading;
     type Error;
 
-    async fn wait_for_interrupt(&mut self) -> Result<(), Self::Error> where Self: Sized;
+    async fn wait_for_interrupt(&mut self) -> Result<Instant, Self::Error> where Self: Sized;
     /// Read the sensor, returning a bias-corrected reading in the body frame, generally in SI units.
     /// Returns `None` if the chip is not responding.
-    fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> where Self: Sized;
+    fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> where Self: Sized;
     async fn read_on_interrupt(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> where Self: Sized {
-        self.wait_for_interrupt().await?;
-        self.read()
+        let time = self.wait_for_interrupt().await?;
+        self.read(time)
     }
     async fn read_on_interrupt_or(&mut self, deadline: Duration) -> Result<TimedSample<Self::Reading>, Self::Error> where Self: Sized {
         match select(
             self.wait_for_interrupt(),
             Timer::after(deadline),
         ).await {
-            Either::First(_) => self.read(),
+            Either::First(time) => self.read(time.unwrap_or(Instant::now())),
             Either::Second(_) => {
-                self.read().map(|mut sample| {
+                self.read(Instant::now()).map(|mut sample| {
                     sample.stale = true;
                     sample
                 })

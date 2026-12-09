@@ -139,13 +139,13 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
     type Reading = LsmReading;
     type Error = Error;
 
-    async fn wait_for_interrupt(&mut self) -> Result<(), Self::Error> {
+    async fn wait_for_interrupt(&mut self) -> Result<Instant, Self::Error> {
         // INT1 is in pulsed DRDY mode, so wait for the edge, not the level.
         self.int1.wait_for_rising_edge().await;
-        Ok(())
+        Ok(Instant::now())
     }
 
-    fn read(&mut self) -> Result<TimedSample<Self::Reading>, Self::Error> {
+    fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
         // SAFETY: only reads here, which can't desync the driver's cached config
         let registers = unsafe { self.driver.register_access() };
 
@@ -177,7 +177,7 @@ impl<I2C: I2c> Sensor for Lsm<I2C> {
                 accel: accel - LSM_ACCEL_BIAS,
                 gyro: gyro - LSM_GYRO_BIAS,
             },
-            sampled_at: Instant::now(),
+            sampled_at: time,
             stale: false,
         })
     }
