@@ -163,6 +163,7 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
 }
 
 fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
+    // TODO: refactor to make async
     // 4 extra bytes for the CRC, plus 1 for the COBS terminator
     let packet_buffer = &mut [0u8; cobs::max_encoding_length(LogPacket::POSTCARD_MAX_SIZE + 4) + 1];
     // `Cobs::try_new` and `serialize_with_flavor` both fail with `postcard::Error`,

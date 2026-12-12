@@ -18,7 +18,7 @@ bench = false
 # ─────────────────────────────────────────────────────────────────────────────
 [dependencies]
 embassy-rp        = { version = "0.10", features = ["rp235xb", "time-driver", "critical-section-impl", "binary-info", "rt", "unstable-pac", "defmt", "rom-v2-intrinsics", "chrono"] }
-embassy-executor  = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-executor  = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt", "defmt"] }
 embassy-time      = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"] }
 embassy-sync      = { version = "0.8", features = ["defmt"] }
 embassy-futures   = "0.1"

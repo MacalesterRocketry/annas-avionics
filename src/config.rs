@@ -154,12 +154,7 @@ pub mod board {
         gps: GpsConfig {
             rx: PIN_1,
             tx: PIN_0,
-            bus: UART0,
-        },
-        telemetry: TelemetryConfig {
-            rx: PIN_5,
-            tx: PIN_4,
-            bus: UART1,
+            pio: PIO1,
         },
         sd: SdConfig {
             spi: SPI0,
