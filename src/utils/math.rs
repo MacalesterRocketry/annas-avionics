@@ -9,6 +9,7 @@ use libm::{asin, atan2, cos, sin, sqrt};
 use postcard::experimental::max_size::MaxSize;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
+use vqm::Vector3;
 
 pub type Rad = f64;
 pub type Deg = f64;
@@ -159,6 +160,16 @@ impl From<Vec3> for (i16, i16, i16) {
         (v.x as i16, v.y as i16, v.z as i16)
     }
 }
+impl From<Vec3> for vqm::Vector3<f32> {
+    fn from(v: Vec3) -> Self {
+        Self { x: v.x as f32, y: v.y as f32, z: v.z as f32 }
+    }
+}
+impl From<vqm::Vector3<f32>> for Vec3 {
+    fn from(v: Vector3<f32>) -> Self {
+        Self { x: v.x as f64, y: v.y as f64, z: v.z as f64 }
+    }
+}
 
 // Scalar ops
 impl Mul<f64> for Vec3 {
@@ -280,6 +291,20 @@ impl From<AngularVec3> for Vec3 {
     #[inline]
     fn from(v: AngularVec3) -> Self {
         Self::new(v.pitch, v.yaw, v.roll)
+    }
+}
+
+impl From<Vector3<f32>> for AngularVec3 {
+    #[inline]
+    fn from(v: Vector3<f32>) -> Self {
+        Self { pitch: v.x as f64, yaw: v.y as f64, roll: v.z as f64 }
+    }
+}
+
+impl From<AngularVec3> for Vector3<f32> {
+    #[inline]
+    fn from(v: AngularVec3) -> Self {
+        Self::new(v.pitch as f32, v.yaw as f32, v.roll as f32)
     }
 }
 

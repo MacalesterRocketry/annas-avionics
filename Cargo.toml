@@ -46,6 +46,8 @@ libm = "0.2"
 
 # nalgebra is a very commonly used math library
 nalgebra = { version = "0.35", default-features = false, features = ["libm", "serde-serialize-no-std"] }
+# vqm is used by the imu-sensors crate
+vqm = "0.1.22"
 
 # Bitflags for the Error mask (mirrors enum Error : uint16_t bitmask)
 bitflags = "2.13"
@@ -83,11 +85,11 @@ heapless = { version = "0.9", features = ["defmt"] }
 
 # Sensors
 # TODO: Consider adding a LSM6DSV320X, ADXL382, or KX134 for a middle-range accelerometer. Maybe also get a backup gyro.
-lsm6dsox  = "2.1" # gyro + low-G accel
 mmc5983_rs = "0.0.1" # magnetometer
 bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-time"]} # barometer
 adxl3xx   = { version = "0.3", features = ["defmt", "async"] } # high-G accelerometer (ADXL375)
 imu-sensors = "0.1.8" # LSM6DSOX gyro + low-G accel, plus maybe ADXL if it goes well
+# TODO: consider switching to nalgebra types for imu-sensors
 
 #sensor-fusion = "0.1" # TODO: consider using
 
