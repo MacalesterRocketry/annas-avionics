@@ -85,18 +85,13 @@ heapless = { version = "0.9", features = ["defmt"] }
 # TODO: Consider adding a LSM6DSV320X, ADXL382, or KX134 for a middle-range accelerometer. Maybe also get a backup gyro.
 lsm6dsox  = "2.1" # gyro + low-G accel
 mmc5983_rs = "0.0.1" # magnetometer
-bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-time", "sync"]} # barometer
-adxl3xx   = "0.2" # high-G accelerometer (ADXL375)
+bmp390 = { version = "0.5.0-alpha.1", features = ["default", "defmt", "embassy-time"]} # barometer
+adxl3xx   = { version = "0.3", features = ["defmt", "async"] } # high-G accelerometer (ADXL375)
+imu-sensors = "0.1.8" # LSM6DSOX gyro + low-G accel, plus maybe ADXL if it goes well
 
 #sensor-fusion = "0.1" # TODO: consider using
 
 [features]
-default = ["hw-v3"]
-# Hardware-revision flag mirroring the C++ HARDWARE_VERSION macro. The current
-# flight hardware is rev 2 (custom FeatherWing); rev 3 is the new RP2350 PCB.
-hw-v2 = []
-hw-v3 = []
-
 ################ LOGGING #################
 
 # AHRS logging

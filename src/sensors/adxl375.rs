@@ -7,12 +7,12 @@ use crate::sensors::health::SensorFault;
 use crate::sensors::{AccelerometerReading, Sensor, SensorError, TimedSample, health, transform_sensor_axes};
 use crate::utils::errors::report_runtime_error;
 use crate::utils::math::Vec3;
-use adxl3xx::{Adxl375 as Adxl3xxDriver, AdxlBusI2c};
+use adxl3xx::asynch::{ Adxl375 as Adxl3xxDriver, AdxlBusI2c };
 use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Instant};
-use embedded_hal::i2c::I2c;
+use embedded_hal_async::i2c::I2c;
 use serde::{Deserialize, Serialize};
 
 pub static ADXL_LATEST: Watch<CriticalSectionRawMutex, TimedSample<AdxlReading>, 2> = Watch::new();
@@ -32,7 +32,7 @@ impl AccelerometerReading for AdxlReading {
 pub enum Error {
     Init,
     Calibration,
-    Read,
+    Read, // TODO: map this like what LSM does so we get more details
 }
 
 pub struct Adxl<I2C: I2c> {
@@ -57,8 +57,8 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
     /// Read the high-G accelerometer immediately (not waiting for a new value).
     /// Returns a bias-corrected value that's already been transformed to the correct orientation.
     /// Units of m/s².
-    fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
-        let raw: Vec3 = self.driver.read_axis().map_err(|_| Error::Read)?.into();
+    async fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
+        let raw: Vec3 = self.driver.read_axis().await.map_err(|_| Error::Read)?.into();
         // The sensor is mounted in a different orientation than we want, so we need to transform the axes.
         let transformed = transform_sensor_axes(raw * G);
         Ok(TimedSample {
@@ -97,13 +97,13 @@ impl<I2C: I2c> Sensor for Adxl<I2C> {
 }
 
 impl<I2C: I2c> Adxl<I2C> {
-    pub(crate) fn init(i2c: I2C, int_pin1: Input<'static>, int_pin2: Input<'static>) -> Result<Self, Error> where Self: Sized {
+    pub(crate) async fn init(i2c: I2C, int_pin1: Input<'static>, int_pin2: Input<'static>) -> Result<Self, Error> where Self: Sized {
         let bus = AdxlBusI2c { i2c, addr: adxl3xx::reg::ADXL_ADDR };
-        let mut driver = Adxl3xxDriver::new(bus).map_err(|_| Error::Init)?;
+        let mut driver = Adxl3xxDriver::new(bus).await.map_err(|_| Error::Init)?;
 
-        driver.init_defaults().map_err(|_| Error::Init)?;
+        driver.init_defaults().await.map_err(|_| Error::Init)?;
         // TODO: figure out if we want to auto calibrate on launchpad somehow
-        // driver.calibrate_axis_offsets().map_err(|_| Error::Calibration)?;
+        // driver.calibrate_axis_offsets().await.map_err(|_| Error::Calibration)?;
         // TODO: set up DATA_READY interrupt
 
         Ok(Self {

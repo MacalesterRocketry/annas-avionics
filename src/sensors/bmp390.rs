@@ -11,7 +11,7 @@ use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::watch::Watch;
 use embassy_time::{Delay, Duration, Instant};
-use embedded_hal::i2c::I2c;
+use embedded_hal_async::i2c::I2c;
 use serde::{Deserialize, Serialize};
 
 pub static BMP_LATEST: Watch<CriticalSectionRawMutex, TimedSample<BmpReading>, 2> = Watch::new();
@@ -61,8 +61,8 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
         // TODO: actually set up the interrupt
     }
 
-    fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
-        let measurement = self.driver.measure().map_err(|_| Error::Read)?; // TODO: handle error better
+    async fn read(&mut self, time: Instant) -> Result<TimedSample<Self::Reading>, Self::Error> {
+        let measurement = self.driver.measure_async().await.map_err(|_| Error::Read)?; // TODO: handle error better
         // TODO: wait for interrupt
         Ok(TimedSample {
             value: BmpReading {
@@ -109,7 +109,7 @@ impl<I2C: I2c> Sensor for Bmp<I2C> {
 }
 
 impl<I2C: I2c> Bmp<I2C> {
-    pub fn init(i2c: I2C, int_pin: Input<'static>) -> Result<Self, Error>
+    pub async fn init(i2c: I2C, int_pin: Input<'static>) -> Result<Self, Error>
         where
             Self: Sized
     {
@@ -123,8 +123,8 @@ impl<I2C: I2c> Bmp<I2C> {
         let mut driver = Bmp390::new(interface);
 
         // read event and interrupt status registers to clear any pending interrupts
-        driver.device().event().read().map_err(|_| Error::Init)?;
-        driver.device().int_status().read().map_err(|_| Error::Init)?;
+        driver.event_async().await.map_err(|_| Error::Init)?;
+        driver.device().int_status().read_async().await.map_err(|_| Error::Init)?;
 
         // configure
         let builder = ConfigurationBuilder::new()
@@ -139,15 +139,15 @@ impl<I2C: I2c> Bmp<I2C> {
                 mode: PowerMode::Normal,
             });
 
-        driver.configure(builder).map_err(|_| Error::Init)?; // TODO: Can this error be handled better?
+        driver.configure_async(builder).await.map_err(|_| Error::Init)?; // TODO: Can this error be handled better?
 
         // check for errors after writing config
-        let err_reg = driver.device().err_reg().read().map_err(|_| Error::Init)?;
-        if err_reg.conf_err() {
+        let err_reg = driver.error_async().await.map_err(|_| Error::Init)?;
+        if err_reg.configuration {
             return Err(Error::Init);
         }
 
-        let measurement = driver.measure().map_err(|_| Error::Init)?; // TODO: Can this error be handled better?
+        let measurement = driver.measure_async().await.map_err(|_| Error::Init)?; // TODO: Can this error be handled better?
         // sets the altitude so we're going from AGL, not MSL
         driver.set_reference_altitude(measurement.altitude);
 

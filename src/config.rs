@@ -128,7 +128,6 @@ pub const FIN_MIX: board::FinMix = board::FinMix {
 pub const BATTERY_VOLTAGE_R1: f64 = 100_000.0;
 pub const BATTERY_VOLTAGE_R2: f64 = 100_000.0;
 
-#[cfg(feature = "hw-v3")]
 pub mod board {
     use crate::define_hardware;
     use embassy_rp::peripherals::*;
@@ -152,9 +151,10 @@ pub mod board {
             scl: PIN_21,
         },
         gps: GpsConfig {
-            rx: PIN_1,
-            tx: PIN_0,
+            rx: PIN_4,
+            tx: PIN_3,
             pio: PIO1,
+            pps: PIN_2,
         },
         sd: SdConfig {
             spi: SPI0,
@@ -188,65 +188,5 @@ pub mod board {
     servos servos: ServoConfig -> Servos {
         x_slice: PWM_SLICE5 { a: xplus = PIN_26, b: xminus = PIN_27 },
         y_slice: PWM_SLICE6 { a: yplus = PIN_28, b: yminus = PIN_29 },
-    });
-}
-
-#[cfg(feature = "hw-v2")]
-pub mod board {
-    /// Adafruit Feather RP2040 Adalogger's external high-speed crystal is 12 MHz
-    pub const XTAL_FREQ_HZ: u32 = 12_000_000;
-    /// RP2040 default system clock.
-    pub(crate) const SYS_CLK_HZ: u32 = 125_000_000;
-    pub(crate) const NUM_LEDS: usize = 1;
-    pub type NeopixelColorOrder = embassy_rp::pio_programs::ws2812::Grb;
-
-    use embassy_rp::Peri;
-    use embassy_rp::peripherals::*;
-
-    define_hardware!(AvionicsHardware {
-        i2c: I2cConfig {
-            bus: I2C0,
-            sda: PIN_2,
-            scl: PIN_3,
-        },
-        uart: UartConfig {
-            rx: PIN_1,
-            tx: PIN_0,
-        },
-        sd: SdConfig {
-            sclk: PIN_18,
-            mosi: PIN_19,
-            miso: PIN_20,
-            data1: PIN_21,
-            data2: PIN_22,
-            cs: PIN_23,
-            detect: PIN_16,
-        },
-        interrupts: InterruptConfig {
-            adxl_int1: PIN_5,
-            adxl_int2: PIN_6,
-            lsm_int1: PIN_9,
-            lsm_int2: PIN_10,
-            lis3_int1: PIN_11,
-            lis3_int2: PIN_12,
-            bmp_int: PIN_13,
-        },
-        peripherals: PeripheralConfig {
-            neopixel: PIN_4,
-            buzzer: PIN_28,
-            eject_button: PIN_24,
-            battery_voltage: PIN_29,
-            turn_signal_left: PIN_26,
-            turn_signal_right: PIN_27,
-        },
-    }
-    // Unlike v3, v2's servo pins do not pair up by axis: GPIO 8/25 share slice
-    // 4 and GPIO 14/15 share slice 7, so each slice straddles the X and Y
-    // pairs. Harmless — the fins are addressed by name, not by slice — but it
-    // is why the slice fields are named after the slice here. Untested: this
-    // board is RP2040 and the crate currently builds for rp235xb.
-    servos servos: ServoConfig -> Servos {
-        slice4: PWM_SLICE4 { a: yminus = PIN_8,  b: xplus = PIN_25 },
-        slice7: PWM_SLICE7 { a: xminus = PIN_14, b: yplus = PIN_15 },
     });
 }

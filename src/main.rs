@@ -27,7 +27,7 @@ use embassy_rp::interrupt::{InterruptExt, Priority};
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::{DMA_CH0, I2C0, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
-use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::watch::Watch;
 use static_cell::StaticCell;
@@ -52,6 +52,7 @@ bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>; // PIO for NeoPixels
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>; // DMA for NeoPixels
     PIO1_IRQ_0 => pio::InterruptHandler<PIO1>; // PIO UART for GPS
+    I2C0_IRQ => i2c::InterruptHandler<I2C0>; // I2C for sensors
 }); // TODO: Extract these types to config.rs
 // TODO: Add interrupt handlers for the sensors
 
@@ -72,7 +73,7 @@ unsafe fn SWI_IRQ_0() {
 pub static FLIGHT_STATE: Watch<CriticalSectionRawMutex, FlightState, 5> = Watch::new();
 
 // TODO: Move this I2C0 out into a type variable
-pub static I2C_BUS_CELL: StaticCell<Mutex<NoopRawMutex, RefCell<i2c::I2c<I2C0, i2c::Blocking>>>> = StaticCell::new();
+pub static I2C_BUS_CELL: StaticCell<Mutex<NoopRawMutex, i2c::I2c<I2C0, i2c::Async>>> = StaticCell::new();
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) -> ! {
