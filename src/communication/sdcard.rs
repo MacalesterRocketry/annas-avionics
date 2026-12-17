@@ -1,10 +1,8 @@
-#![allow(dead_code, unused_variables)]
-
 use crate::config::board::SdConfig;
 use crate::utils::errors::{Subsystem, mark_init_complete};
 use crate::utils::errors::{SubsystemError, report_init_error, report_runtime_error};
 use crate::utils::unwrap_infallible;
-use chrono::DateTime;
+use chrono::{DateTime, Datelike, Timelike};
 use core::fmt::Write;
 use core::ops::ControlFlow;
 use defmt::Format;
@@ -19,11 +17,12 @@ use embassy_time::{Delay, Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use embedded_sdmmc::Mode::ReadWriteCreate;
 use embedded_sdmmc::{Directory, File, SdCard, SdCardError, TimeSource, Timestamp, VolumeManager};
-use heapless::String;
-use postcard::SerializerError;
-use postcard_cobs::to_slice_cobs;
+use heapless::{String, Vec};
+use postcard::ser_flavors::{Flavor, Slice};
+use postcard::{BufferFull, SerializerError};
+use postcard_cobs::{Cobs, FinalizeError, to_slice_cobs};
 use postcard_schema::Schema;
-use postcard_schema_table::schema_table;
+use postcard_schema_table::schema_table_bytes;
 use serde::{Deserialize, Serialize};
 
 /// Everything that can go wrong in the SD card logging subsystem.
@@ -33,7 +32,8 @@ use serde::{Deserialize, Serialize};
 pub enum SdError {
     /// The card or its FAT filesystem reported an error.
     Fs(embedded_sdmmc::Error<SdCardError>),
-    /// A `LogPacket` could not be serialized into the scratch buffer.
+    /// A `LogPacket` or the log file header could not be serialized or COBS-encoded into its
+    /// scratch buffer.
     Serialize,
     /// Every log filename permitted by FAT 8.3 (`LOG0.BIN`..`LOG99999.BIN`) is
     /// taken, so there is nowhere left to write.
@@ -52,6 +52,18 @@ impl From<embedded_sdmmc::Error<SdCardError>> for SdError {
 
 impl<PushErr, FinErr> From<SerializerError<PushErr, FinErr>> for SdError {
     fn from(_: SerializerError<PushErr, FinErr>) -> Self {
+        Self::Serialize
+    }
+}
+
+impl From<BufferFull> for SdError {
+    fn from(_: BufferFull) -> Self {
+        Self::Serialize
+    }
+}
+
+impl<PushErr, FinErr> From<FinalizeError<PushErr, FinErr>> for SdError {
+    fn from(_: FinalizeError<PushErr, FinErr>) -> Self {
         Self::Serialize
     }
 }
@@ -109,7 +121,19 @@ struct SDTimeSource {
 impl TimeSource for SDTimeSource {
     fn get_timestamp(&self) -> Timestamp {
         // TODO: this is a placeholder
-        Timestamp::from_calendar(2026, 8, 29, 11, 08, 16).expect("Invalid date/time")
+        let _test = self.now;
+        match self.datetime {
+            Some(datetime) =>
+                Timestamp::from_calendar(
+                    datetime.year() as u16,
+                    datetime.month() as u8,
+                    datetime.day() as u8,
+                    datetime.hour() as u8,
+                    datetime.minute() as u8,
+                    datetime.second() as u8
+                ).expect("Invalid date/time"),
+            None => Timestamp::from_calendar(2026, 8, 29, 11, 08, 16).expect("Invalid date/time")
+        }
     }
 }
 
@@ -130,9 +154,12 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
         }
     };
 
-    let mut write_buffer = heapless::Vec::<u8, WRITE_BUFFER_SIZE>::new();
-    let table = schema_table!(LogEntry);
-    // TODO: write this table to the SD card
+    let mut write_buffer = Vec::<u8, WRITE_BUFFER_SIZE>::new();
+
+    if let Err(e) = write_file_header(&file) {
+        report_init_error(e);
+        return;
+    }
 
     mark_init_complete(Subsystem::SD_CARD);
 
@@ -159,7 +186,38 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
     }
 }
 
-fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
+fn write_file_header(file: &RocketFile) -> Result<(), SdError> {
+    const MAGIC: &[u8] = b"RCKT";
+    const LOG_FORMAT_VERSION: &[u8; 3] = &[0, 1, 0]; // major, minor, patch
+    const SCHEMA_BYTES: &[u8] = &schema_table_bytes!(LogPacket);
+    /// Everything inside the header's COBS frame, in order. The frame buffer is sized from this
+    /// list, so adding a field here can't overflow it.
+    const FRAME_FIELDS: &[&[u8]] = &[LOG_FORMAT_VERSION, SCHEMA_BYTES];
+    const FRAME_MAX: usize = postcard_cobs::max_frame_len(total_len(FRAME_FIELDS));
+
+    const fn total_len(fields: &[&[u8]]) -> usize {
+        let mut total = 0;
+        let mut i = 0;
+        while i < fields.len() {
+            total += fields[i].len();
+            i += 1;
+        }
+        total
+    }
+
+    let frame_buffer = &mut [0u8; FRAME_MAX];
+    let mut cobs = Cobs::try_new(Slice::new(frame_buffer))?;
+    for field in FRAME_FIELDS {
+        cobs.try_extend(field)?;
+    }
+    let frame = cobs.finalize()?;
+
+    file.write(MAGIC)?;
+    file.write(frame)?;
+    Ok(())
+}
+
+fn write_packet(file: &RocketFile, write_buffer: &mut Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
     // TODO: refactor to make async
     // TODO: when adding host tests, use verify::verify_all(&[some list of packets]) to make sure the schema is correct
     // TODO: add ability to close SD card
@@ -179,24 +237,7 @@ fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BU
     // COBS permits reading the packets even if some are corrupted
     match to_slice_cobs(packet, packet_buffer) {
         Ok(serialized_packet) => {
-            let mut packet_remaining_bytes = serialized_packet;
-
-            while !packet_remaining_bytes.is_empty() {
-                let buffer_space_left = write_buffer.capacity() - write_buffer.len();
-                let chunk_size = packet_remaining_bytes.len().min(buffer_space_left); // how much can be written before either the buffer is full or the packet is finished
-
-                write_buffer.extend_from_slice(&packet_remaining_bytes[..chunk_size])
-                    .unwrap_or_else(|e| report_runtime_error(SdError::from(e)));
-
-                packet_remaining_bytes = &mut packet_remaining_bytes[chunk_size..]; // chop off the part that's been written to the buffer
-
-                // If buffer is full, flush it and reset so we can log the rest of the packet
-                if write_buffer.is_full() {
-                    // TODO: This doesn't write by blocks, since it's in a file. Figure out what's most efficient.
-                    // TODO: Should we write multiple blocks at once? Would require a small refactor.
-                    write_chunk(file, write_buffer);
-                }
-            }
+            write_bytes(file, write_buffer, serialized_packet);
         }
         Err(e) => {
             report_runtime_error(SdError::from(e));
@@ -205,7 +246,28 @@ fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BU
     }
 }
 
-fn write_chunk(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>) {
+/// Takes a slice of bytes and writes them to the provided buffer, flushing it to the provided file
+/// when the buffer is full.
+fn write_bytes(file: &RocketFile, write_buffer: &mut Vec<u8, WRITE_BUFFER_SIZE>, mut bytes_to_write: &[u8]) {
+    while !bytes_to_write.is_empty() {
+        let buffer_space_left = write_buffer.capacity() - write_buffer.len();
+        let chunk_size = bytes_to_write.len().min(buffer_space_left); // how much can be written before either the buffer is full or the packet is finished
+
+        write_buffer.extend_from_slice(&bytes_to_write[..chunk_size])
+                    .unwrap_or_else(|e| report_runtime_error(SdError::from(e)));
+
+        bytes_to_write = &bytes_to_write[chunk_size..]; // chop off the part that's been written to the buffer
+
+        // If buffer is full, flush it and reset so we can log the rest of the packet
+        if write_buffer.is_full() {
+            // TODO: This doesn't write by blocks, since it's in a file. Figure out what's most efficient.
+            // TODO: Should we write multiple blocks at once? Would require a small refactor.
+            write_chunk(file, write_buffer);
+        }
+    }
+}
+
+fn write_chunk(file: &RocketFile, write_buffer: &mut Vec<u8, WRITE_BUFFER_SIZE>) {
     if let Err(e) = file.write(write_buffer) {
         report_runtime_error(SdError::from(e));
     }
