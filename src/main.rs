@@ -16,7 +16,6 @@ use crate::sensors::sensor_loops;
 use crate::state::{FlightState, state_machine_loop};
 use crate::utils::errors::{Subsystem, mark_init_complete};
 use communication::indication::indicator_loop;
-use core::cell::RefCell;
 use core::future::pending;
 use defmt_rtt as _;
 use embassy_executor::{Executor, InterruptExecutor, SpawnError, SpawnToken, Spawner};
@@ -27,8 +26,8 @@ use embassy_rp::interrupt::{InterruptExt, Priority};
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::{DMA_CH0, I2C0, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
-use embassy_sync::mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
+use embassy_sync::mutex::Mutex;
 use embassy_sync::watch::Watch;
 use static_cell::StaticCell;
 

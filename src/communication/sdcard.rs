@@ -7,7 +7,6 @@ use crate::utils::unwrap_infallible;
 use chrono::DateTime;
 use core::fmt::Write;
 use core::ops::ControlFlow;
-use crc::Crc;
 use defmt::Format;
 use embassy_futures::select::{Either, select};
 use embassy_rp::gpio::{Level, Output};
@@ -21,22 +20,21 @@ use embedded_hal_bus::spi::ExclusiveDevice;
 use embedded_sdmmc::Mode::ReadWriteCreate;
 use embedded_sdmmc::{Directory, File, SdCard, SdCardError, TimeSource, Timestamp, VolumeManager};
 use heapless::String;
-use postcard::experimental::max_size::MaxSize;
-use postcard::ser_flavors::crc::CrcModifier;
-use postcard::ser_flavors::{Cobs, Slice};
-use postcard_schema::{Schema, schema_table};
+use postcard::SerializerError;
+use postcard_cobs::to_slice_cobs;
+use postcard_schema::Schema;
+use postcard_schema_table::schema_table;
 use serde::{Deserialize, Serialize};
 
 /// Everything that can go wrong in the SD card logging subsystem.
 ///
-/// Neither `embedded_sdmmc::Error` nor `postcard::Error` is `Copy`, so neither
-/// is this.
+/// `embedded_sdmmc::Error` is not `Copy`, so neither is this.
 #[derive(Debug, Clone, Format)]
 pub enum SdError {
     /// The card or its FAT filesystem reported an error.
     Fs(embedded_sdmmc::Error<SdCardError>),
     /// A `LogPacket` could not be serialized into the scratch buffer.
-    Serialize(postcard::Error),
+    Serialize,
     /// Every log filename permitted by FAT 8.3 (`LOG0.BIN`..`LOG99999.BIN`) is
     /// taken, so there is nowhere left to write.
     LogDirFull,
@@ -52,9 +50,9 @@ impl From<embedded_sdmmc::Error<SdCardError>> for SdError {
     }
 }
 
-impl From<postcard::Error> for SdError {
-    fn from(err: postcard::Error) -> Self {
-        Self::Serialize(err)
+impl<PushErr, FinErr> From<SerializerError<PushErr, FinErr>> for SdError {
+    fn from(_: SerializerError<PushErr, FinErr>) -> Self {
+        Self::Serialize
     }
 }
 
@@ -70,7 +68,7 @@ impl SubsystemError for SdError {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize, Schema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, Schema)]
 pub enum LogEntry {
     GPS(crate::navigation::gps::GpsState),
     State(crate::state::FlightState),
@@ -81,7 +79,7 @@ pub enum LogEntry {
     // Error(crate::utils::errors::SubsystemError)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, Schema)]
 pub struct LogPacket {
     pub timestamp_us: u64,
     pub entry: LogEntry,
@@ -117,7 +115,6 @@ impl TimeSource for SDTimeSource {
 
 pub static SD_LOGGING_CHANNEL: Channel<CriticalSectionRawMutex, LogPacket, 256> = Channel::new();
 
-const CRC: Crc<u32> = Crc::<u32>::new(&crc::CRC_32_ISCSI);
 const WRITE_BUFFER_SIZE: usize = 512;
 pub async fn sd_logging_loop(sd_config: SdConfig) {
     let sd_receiver = SD_LOGGING_CHANNEL.receiver();
@@ -164,21 +161,23 @@ pub async fn sd_logging_loop(sd_config: SdConfig) {
 
 fn write_packet(file: &RocketFile, write_buffer: &mut heapless::Vec<u8, WRITE_BUFFER_SIZE>, packet: &LogPacket) {
     // TODO: refactor to make async
-    // 4 extra bytes for the CRC, plus 1 for the COBS terminator
-    let packet_buffer = &mut [0u8; cobs::max_encoding_length(LogPacket::POSTCARD_MAX_SIZE + 4) + 1];
-    // `Cobs::try_new` and `serialize_with_flavor` both fail with `postcard::Error`,
-    // so `and_then` folds them into one result rather than panicking on the former.
-    // This bit serializes the packet into a temporary buffer, with COBS encoding for easy reading
-    // (even if a packet is corrupted) and a CRC for error checking.
-    let ser_result = Cobs::try_new(Slice::new(packet_buffer)).and_then(|cobs| {
-        postcard::serialize_with_flavor::<LogPacket, _, _>(
-            packet,
-            CrcModifier::new(cobs, CRC.digest()),
-        )
-    });
-
+    // TODO: when adding host tests, use verify::verify_all(&[some list of packets]) to make sure the schema is correct
     // TODO: add ability to close SD card
-    match ser_result {
+
+    // since this is const, it gets evaluated at compile time
+    const PACKET_MAX: usize = match LogPacket::SCHEMA.max_size() {
+        Some(n) => n,
+        None => panic!("LogPacket has no bounded serialized size"),
+    };
+    // an extra u32 for the CRC, plus the COBS frame
+    // const FRAME_MAX: usize = postcard_cobs::max_frame_len(PACKET_MAX + size_of::<u32>());
+    // TODO: for now, I'm disabling CRCs because Postcard v2 doesn't yet support them.
+    //  However, it apparently will soon: https://github.com/jamesmunns/postcard/issues/117
+    const FRAME_MAX: usize = postcard_cobs::max_frame_len(PACKET_MAX);
+
+    let packet_buffer = &mut [0u8; FRAME_MAX];
+    // COBS permits reading the packets even if some are corrupted
+    match to_slice_cobs(packet, packet_buffer) {
         Ok(serialized_packet) => {
             let mut packet_remaining_bytes = serialized_packet;
 

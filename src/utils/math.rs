@@ -6,7 +6,6 @@ use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 // libm provides no_std math intrinsics. On host (cargo test) we still use libm
 // for bit-identical behavior with the firmware build.
 use libm::{asin, atan2, cos, sin, sqrt};
-use postcard::experimental::max_size::MaxSize;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use vqm::Vector3;
@@ -36,7 +35,7 @@ pub const fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 // ────────────────────────────────── Vec3 ────────────────────────────────────
-#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, Schema)]
 pub struct Vec3 {
     pub x: f64,
     pub y: f64,
@@ -233,7 +232,7 @@ impl SubAssign for Vec3 {
     }
 }
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, Schema)]
 pub struct AngularVec3 {
     pub pitch: f64,
     pub yaw: f64,
@@ -372,7 +371,7 @@ impl SubAssign for AngularVec3 {
 }
 
 // ────────────────────────────────── Quat ────────────────────────────────────
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, MaxSize, Schema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, defmt::Format, Schema)]
 pub struct Quat {
     pub w: f64,
     pub x: f64,

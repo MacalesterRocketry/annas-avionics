@@ -11,7 +11,7 @@ use crate::utils::errors::{Subsystem, SubsystemError, mark_init_complete, report
 use crate::utils::time::{BootTime, WallTime};
 use chrono::prelude::*;
 use core::sync::atomic::{AtomicU32, Ordering};
-use defmt::{Format, warn};
+use defmt::Format;
 use embassy_rp::peripherals::PIO1;
 use embassy_rp::pio;
 use embassy_rp::pio_programs::uart::{PioUartRx, PioUartRxProgram, PioUartTx, PioUartTxProgram};
@@ -20,7 +20,6 @@ use embassy_sync::pipe::Pipe;
 use embassy_sync::watch::Watch;
 use embassy_time::{Duration, Timer};
 use embedded_io_async::Write;
-use postcard::experimental::max_size::MaxSize;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use ublox::cfg_msg::CfgMsgSinglePortBuilder;
@@ -46,7 +45,7 @@ static GPS_RX_PIPE: Pipe<CriticalSectionRawMutex, 1024> = Pipe::new();
 /// Bytes `gps_rx_task` dropped because `GPS_RX_PIPE` was full. Reset by `gps_loop` when reported.
 static GPS_RX_DROPPED: AtomicU32 = AtomicU32::new(0);
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, MaxSize, Schema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Format, Schema)]
 pub struct GpsState {
     pub packet_boottime: Option<BootTime>,
     pub packet_walltime: Option<WallTime>,
